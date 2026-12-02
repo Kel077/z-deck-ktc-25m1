@@ -90,13 +90,15 @@ export function OverdriveControls() {
   </>;
 }
 
-export function MotionSyncControls() {
+export function MotionSyncControls({ compactHint = false }: { compactHint?: boolean }) {
   const { features: f } = useMonitor();
   const hw = useHardwareBindings();
   if (!f) return null;
   return <>
-    <SwitchRow {...hw.toggle('mprt')} label="MPRT (底层插黑)" subLabel="与 OSD DAC 80–100 独立" checked={f.mprt}
-      hint="25M1 的 0xE1 仅控制底层低占空比 MPRT（开启会明显变暗）；如需高亮 DAC 80–100，请保持此处关闭并直接在显示器 OSD 设置 DAC 档位，切换预设不会覆盖它。" />
+    <SwitchRow {...hw.toggle('mprt')} label="MPRT (低亮插黑)" subLabel="独立于实体 OSD DAC 80–100" checked={f.mprt}
+      hint={compactHint
+        ? '开启会显著变暗；若需高亮 DAC 80–100 请保持此处关闭并在实体 OSD 开启。'
+        : '25M1 的 0xE1 仅控制底层低占空比 MPRT（开启会明显变暗）；如需高亮 DAC 80–100，请保持此处关闭并直接在显示器 OSD 设置 DAC 档位，切换预设不会覆盖它。'} />
     <SwitchRow {...hw.toggle('adaptiveSync')} label="Adaptive-Sync" subLabel="FreeSync / G-Sync" checked={f.adaptiveSync} />
   </>;
 }

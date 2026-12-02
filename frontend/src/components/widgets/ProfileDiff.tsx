@@ -41,6 +41,23 @@ function compareSnapshot(target: ProfileSnapshot, current: MonitorFeatures, mode
   return rows.sort((a, b) => Number(b.changed) - Number(a.changed));
 }
 
+export function countSnapshotDiff(target: ProfileSnapshot, current: MonitorFeatures): number {
+  let diffs = 0;
+  for (const key of scalarKeys) {
+    const value = target[key];
+    if (value == null) continue;
+    if (current[key] !== value) diffs++;
+  }
+  for (const group of ['sixAxisSaturation', 'sixAxisHue'] as const) {
+    for (const meta of SIX_AXIS_META) {
+      const value = target[group]?.[meta.channel];
+      if (value == null) continue;
+      if (current[group][meta.channel] !== value) diffs++;
+    }
+  }
+  return diffs;
+}
+
 export function ProfileDiff({ settings }: { settings: ProfileSnapshot }) {
   const { features, preferences, busyKeys, telemetry, monitor } = useMonitor();
   const [onlyChanges, setOnlyChanges] = useState(false);
@@ -68,7 +85,7 @@ export function ProfileMetrics({ settings }: { settings: ProfileSnapshot }) {
   const od = OVERDRIVE_OPTIONS.find(o => o.value === settings.overdrive);
   const stats = [
     ['BQ', settings.blackEqualizer], ['Bright', settings.brightness], ['OD', od?.label],
-    ['DAC', settings.mprt === undefined ? null : settings.mprt ? 'ON' : 'OFF'],
+    ['MPRT', settings.mprt === undefined ? null : settings.mprt ? 'ON' : 'OFF'],
     ['Vibrance', vibrance ? String(vibrance.level) + (vibrance.custom ? '*' : '') : null],
   ] as const;
   return <dl className="zd-summary">{stats.map(([label, value]) => <div className="zd-stat" key={label}

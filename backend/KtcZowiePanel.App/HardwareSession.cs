@@ -55,19 +55,33 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
         }
     }
 
-    public Task<DisplayProfile> CaptureAsync(string name, string? tag, bool hasSlot, string? slot, string? overwriteId, CancellationToken ct) =>
+    public Task<DisplayProfile> CaptureAsync(string name, string? tag, bool hasSlot, string? slot, string? overwriteId,
+        CancellationToken ct, bool? includeDisplayMode = null, bool? includeAspectAndVrr = null) =>
         Run(async () =>
         {
             if (string.IsNullOrWhiteSpace(name)) throw PanelException.Invalid("请输入配置名称。");
             ProfileCodec.CheckSlot(slot);
             var (_, snapshot) = await ReadSnapshotAsync(ct);
             var old = overwriteId == null ? null : store.Get(overwriteId);
+            string? effectiveSlot = hasSlot ? slot : old?.Slot;
+            // Non-slot / desktop profiles default to NOT capturing displayMode, aspectRatio, or adaptiveSync
+            // so returning to desktop never fights with physical Gamer 1/2/3 slot assignments or VRR preference.
+            bool keepMode = includeDisplayMode ?? (effectiveSlot != null);
+            bool keepAspectVrr = includeAspectAndVrr ?? (effectiveSlot != null);
+            if (!keepMode) snapshot.DisplayMode = null;
+            else if (effectiveSlot is "gamer1" or "gamer2" or "gamer3")
+                snapshot.DisplayMode = effectiveSlot[^1] - '0';
+            if (!keepAspectVrr)
+            {
+                snapshot.AspectRatio = null;
+                snapshot.AdaptiveSync = null;
+            }
             var now = DateTimeOffset.UtcNow;
             ClearRollback();
             return store.Save(new DisplayProfile
             {
                 Id = old?.Id ?? Guid.NewGuid().ToString("N"), Name = name, GameTag = tag ?? old?.GameTag,
-                Slot = hasSlot ? slot : old?.Slot, Author = old?.Author, Description = old?.Description,
+                Slot = effectiveSlot, Author = old?.Author, Description = old?.Description,
                 CreatedAt = old?.CreatedAt ?? now, UpdatedAt = now, Settings = ProfileCodec.FromHardware(snapshot)
             }, activate: true);
         }, exclusive: true, ct);
@@ -100,8 +114,13 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
         {
             if (currentGame != null && !currentGame()) throw new OperationCanceledException();
             if (currentGame != null && PreviewActive) throw new PanelException("PREVIEW_ACTIVE", "正在预览，已暂缓自动切换。");
-            var snapshot = ProfileCodec.Snapshot(store.Get(id).Settings);
+            var profile = store.Get(id);
+            var snapshot = ProfileCodec.Snapshot(profile.Settings);
+            long beforeLogId = monitor.GetRecentLogs(1).LastOrDefault()?.Id ?? 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             var result = await monitor.ApplySnapshotAsync(snapshot, "profile_apply", ct);
+            sw.Stop();
+            LogApplySummary("Profile", $"'{profile.Name}' ({id})", sw.ElapsedMilliseconds, beforeLogId, result.Mismatches.Count);
             if (currentGame == null) ClearRollback();
             store.SetActive(store.Profiles.Any(p => p.Id == id) ? id : null);
             return result;
@@ -112,14 +131,29 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
         {
             if (PreviewActive) throw new PanelException("PREVIEW_ACTIVE", "正在预览，已暂缓同步物理槽位。");
             if (monitor.CurrentFeatures.DisplayMode != expectedDisplayMode) throw new OperationCanceledException();
-            var snapshot = ProfileCodec.Snapshot(store.Get(id).Settings);
+            var profile = store.Get(id);
+            var snapshot = ProfileCodec.Snapshot(profile.Settings);
             snapshot.DisplayMode = null; // Already switched by physical controller; avoid redundant 0xDC reset.
+            long beforeLogId = monitor.GetRecentLogs(1).LastOrDefault()?.Id ?? 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             var result = monitor is MonitorController concrete
                 ? await concrete.ApplySnapshotAsync(snapshot, "profile_apply", expectedDisplayMode, ct)
                 : await monitor.ApplySnapshotAsync(snapshot, "profile_apply", ct);
+            sw.Stop();
+            LogApplySummary("PhysicalSync", $"slot #{expectedDisplayMode} -> '{profile.Name}'", sw.ElapsedMilliseconds, beforeLogId, result.Mismatches.Count);
             store.SetActive(store.Profiles.Any(p => p.Id == id) ? id : null);
             return result;
         }, exclusive: true, ct);
+
+    private void LogApplySummary(string category, string target, long elapsedMs, long beforeLogId, int mismatches)
+    {
+        var entries = monitor.GetRecentLogs(300).Where(l => l.Id > beforeLogId).ToArray();
+        int gets = entries.Count(e => e.Op == "GET");
+        int sets = entries.Count(e => e.Op == "SET");
+        int verifies = entries.Count(e => e.Op == "VERIFY");
+        int fails = entries.Count(e => !e.Ok);
+        AppLogger.Info(category, $"Applied {target} in {elapsedMs}ms (gets={gets}, sets={sets}, verifies={verifies}, fails={fails}, mismatches={mismatches})");
+    }
 
     public Task<MonitorFeatures> PreviewAsync(JsonElement settings, CancellationToken ct, string? label = null)
     {

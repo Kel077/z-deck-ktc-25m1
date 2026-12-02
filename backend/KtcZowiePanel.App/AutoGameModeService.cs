@@ -11,7 +11,7 @@ internal sealed class AutoGameModeService : IDisposable
     private sealed record Target(string? ProcessName, string? ProfileId);
     private readonly ProfileStore store;
     private readonly Func<string, Func<bool>, Task<int>> apply;
-    private readonly Action<string?, DisplayProfile, int> switched;
+    private readonly Action<string?, DisplayProfile, int, bool> switched;
     private readonly Action<string> report;
     private readonly Func<int> getQuietRemainingMs;
     private readonly WinEventCallback callback;
@@ -28,7 +28,7 @@ internal sealed class AutoGameModeService : IDisposable
     public string? CurrentMatchedProcess => matched?.ProcessName;
 
     public AutoGameModeService(ProfileStore store, Func<string, Func<bool>, Task<int>> apply,
-        Action<string?, DisplayProfile, int> switched, Action<string> report, Func<int>? getQuietRemainingMs = null)
+        Action<string?, DisplayProfile, int, bool> switched, Action<string> report, Func<int>? getQuietRemainingMs = null)
     {
         this.store = store;
         this.apply = apply;
@@ -59,10 +59,33 @@ internal sealed class AutoGameModeService : IDisposable
         matched ??= new Target(null, store.Preferences.DefaultDesktopProfileId);
     }
 
+    public bool IsRuleProcessWindow(nint hwnd)
+    {
+        if (disposed || hwnd == 0 || !store.Preferences.AutoGameModeEnabled) return false;
+        var app = Identify(hwnd, "", allowSelf: false);
+        if (app == null || Ignored.Contains(app.ProcessName)) return false;
+        return MatchRule(app) != null;
+    }
+
+    private AutoGameRule? MatchRule(RunningApp app)
+    {
+        if (app.ProcessName is "<self>" or "<desktop>") return null;
+        var matching = store.Rules.Where(r => r.Enabled && store.Profiles.Any(p => p.Id == r.ProfileId) &&
+            string.Equals(r.ProcessName, app.ProcessName, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (!string.IsNullOrEmpty(app.ExecutablePath))
+        {
+            return matching.Where(r => r.ExecutablePath == null ||
+                    string.Equals(r.ExecutablePath, app.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(r => r.ExecutablePath != null).FirstOrDefault();
+        }
+        // Elevated or anti-cheat protected games (e.g. FACEIT CS2) may block QueryFullProcessImageName; degrade gracefully to process-name match.
+        return matching.OrderBy(r => r.ExecutablePath != null).FirstOrDefault();
+    }
+
     // Install on the WinForms message thread. WINEVENT_OUTOFCONTEXT delivers callbacks on this thread.
-    // evaluateNow=true is used on startup and when toggling AutoGameMode / DefaultDesktopProfile;
-    // rule/profile edits pass evaluateNow=false so editing settings does not forcibly overwrite the current monitor state.
-    public void Refresh(bool evaluateNow = true)
+    // evaluateNow=true is used on startup and when toggling AutoGameMode;
+    // applyDesktopIfOnDesktop=false seeds desktop context without forcibly rewriting the monitor on app startup.
+    public void Refresh(bool evaluateNow = true, bool applyDesktopIfOnDesktop = false)
     {
         if (disposed) return;
         CancelPending();
@@ -82,7 +105,8 @@ internal sealed class AutoGameModeService : IDisposable
         if (evaluateNow)
         {
             manualOverride = false;
-            Observe(GetForegroundWindow(), allowSelfAsDesktop: true, overrideDelayMs: 350, forceEvaluate: true);
+            Observe(GetForegroundWindow(), allowSelfAsDesktop: true, overrideDelayMs: 350, forceEvaluate: true,
+                applyDesktopIfOnDesktop: applyDesktopIfOnDesktop);
         }
     }
 
@@ -96,37 +120,41 @@ internal sealed class AutoGameModeService : IDisposable
     private static bool SameContext(Target? a, Target? b) =>
         a != null && b != null && string.Equals(a.ProcessName, b.ProcessName, StringComparison.OrdinalIgnoreCase);
 
-    private void Observe(nint window, bool allowSelfAsDesktop = false, int? overrideDelayMs = null, bool forceEvaluate = false)
+    private void Observe(nint window, bool allowSelfAsDesktop = false, int? overrideDelayMs = null,
+        bool forceEvaluate = false, bool applyDesktopIfOnDesktop = true)
     {
         if (disposed || hook == 0) return;
         // Older events may have been queued while the foreground switched several times.
         if (!allowSelfAsDesktop && window != GetForegroundWindow()) return;
         var app = Identify(window, "", allowSelf: allowSelfAsDesktop);
-        if (app == null || Ignored.Contains(app.ProcessName))
+        if (app == null)
         {
-            if (!allowSelfAsDesktop) { CancelPending(); return; }
+            // Foreground moved to Z-Deck itself (or disappeared): never cancel an already-pending desktop/game transition.
+            if (!allowSelfAsDesktop) return;
             app = new RunningApp("<desktop>", "", "");
         }
-        AutoGameRule? rule = null;
-        if (app.ProcessName is not ("<self>" or "<desktop>"))
+        else if (Ignored.Contains(app.ProcessName))
         {
-            var matching = store.Rules.Where(r => r.Enabled && store.Profiles.Any(p => p.Id == r.ProfileId) &&
-                string.Equals(r.ProcessName, app.ProcessName, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (!string.IsNullOrEmpty(app.ExecutablePath))
+            if (!allowSelfAsDesktop)
             {
-                rule = matching.Where(r => r.ExecutablePath == null ||
-                        string.Equals(r.ExecutablePath, app.ExecutablePath, StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(r => r.ExecutablePath != null).FirstOrDefault();
+                // Opening Start/Search over a game should not trigger a game switch, nor wipe out an already-completed context.
+                if (candidate?.ProcessName != null) CancelPending();
+                return;
             }
-            else
-            {
-                // Elevated or anti-cheat protected games may block QueryFullProcessImageName; degrade gracefully to process-name match.
-                rule = matching.OrderBy(r => r.ExecutablePath != null).FirstOrDefault();
-            }
+            app = new RunningApp("<desktop>", "", "");
         }
+        var rule = MatchRule(app);
         var target = rule == null
             ? new Target(null, store.Preferences.DefaultDesktopProfileId)
             : new Target(rule.ProcessName, rule.ProfileId);
+        if (forceEvaluate && !applyDesktopIfOnDesktop && target.ProcessName == null)
+        {
+            // On startup/enable while already on desktop, anchor context to desktop without overwriting current hardware.
+            matched = target;
+            candidate = target;
+            AppLogger.Info("AutoGame", $"Seeded desktop context (no forced write); defaultDesktop={target.ProfileId ?? "none"}");
+            return;
+        }
         if (!forceEvaluate && candidate == target) return;
         CancelPending();
 
@@ -153,7 +181,8 @@ internal sealed class AutoGameModeService : IDisposable
         if (!applying && target == matched && store.ActiveProfileId == target.ProfileId) return;
         if (target.ProfileId == null) { matched = target; return; }
         int quietMs = Math.Max(0, getQuietRemainingMs());
-        debounce.Interval = Math.Max(overrideDelayMs ?? 1500, quietMs + 150);
+        debounce.Interval = Math.Max(overrideDelayMs ?? 1200, quietMs + 150);
+        AppLogger.Info("AutoGame", $"Scheduled transition -> {target.ProcessName ?? "<desktop>"} (profile={target.ProfileId}) in {debounce.Interval}ms");
         debounce.Start();
     }
 
@@ -180,13 +209,23 @@ internal sealed class AutoGameModeService : IDisposable
             if (disposed || hook == 0) return;
             matched = target;
             manualOverride = false;
-            if (candidate == target) switched(target.ProcessName, profile, mismatches);
+            AppLogger.Info("AutoGame", $"Switched context -> {target.ProcessName ?? "<desktop>"} ({profile.Name}), mismatches={mismatches}");
+            // Always notify host/UI so frontend currentMatchedProcess & activeProfileId never go stale even if focus changed mid-apply.
+            switched(target.ProcessName, profile, mismatches, candidate == target);
         }
-        catch (PanelException ex) when (ex.Code == "PREVIEW_ACTIVE") { candidate = null; }
-        catch (OperationCanceledException) { }
+        catch (PanelException ex) when (ex.Code == "PREVIEW_ACTIVE")
+        {
+            candidate = null;
+            AppLogger.Info("AutoGame", "Deferred switch because preview is active.");
+        }
+        catch (OperationCanceledException)
+        {
+            AppLogger.Info("AutoGame", $"Cancelled pending switch for {target.ProcessName ?? "<desktop>"}");
+        }
         catch (Exception ex)
         {
             candidate = null;
+            AppLogger.Error("AutoGame", $"Switch failed for {target.ProcessName ?? "<desktop>"}", ex);
             if (!disposed) report($"自动切换失败：{ex.Message}");
         }
         finally

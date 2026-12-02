@@ -27,7 +27,7 @@ export function HudPreviewWidget() {
   if (!p) return null;
   const active = profiles.find(profile => profile.id === activeProfileId);
   const title = active ? (active.slot ? slotName(active.slot) + ' · ' : '') + active.name : 'KTC 25M1 · 当前配置';
-  const subtitle = 'Black eQualizer ' + (features?.blackEqualizer ?? '—') + ' · DAC ' + (features ? (features.mprt ? 'ON' : 'OFF') : '—') + ' · ' + (monitor?.refreshRateHz || '—') + 'Hz';
+  const subtitle = 'Black eQualizer ' + (features?.blackEqualizer ?? '—') + ' · MPRT ' + (features ? (features.mprt ? 'ON' : 'OFF') : '—') + ' · ' + (monitor?.refreshRateHz ? Math.round(monitor.refreshRateHz) : '—') + 'Hz';
   function refreshPreview() { setTest(0); setFaded(false); }
   return <Card title="桌面悬浮提示" caption="Desktop HUD">
     <SwitchRow label="启用悬浮 HUD" subLabel="切换配置时在桌面角落弹出" tone="green" checked={p.hudToastEnabled} disabled={busy}

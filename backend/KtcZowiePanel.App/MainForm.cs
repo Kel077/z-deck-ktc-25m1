@@ -26,15 +26,19 @@ internal sealed partial class MainForm : Form
     private readonly TrayController tray;
     private readonly RpcRouter router;
     private readonly Icon artwork;
-    private bool started, exitRequested, shuttingDown, readyToClose, isFocused;
+    private bool started, exitRequested, shuttingDown, readyToClose, isFocused, lastForegroundWasGameOrFullscreen;
+    private string? activeSyncProfileId;
     private long ddcQuietUntilTick;
     private int physicalSlotSeq;
     private nint foregroundHook;
     private uint lastForegroundPid;
     private readonly ForegroundWinEventProc foregroundCallback;
-    private readonly System.Windows.Forms.Timer resumeSyncTimer = new() { Interval = 550 };
-    private readonly System.Windows.Forms.Timer switchCooldownTimer = new() { Interval = 4000 };
+    private readonly System.Windows.Forms.Timer resumeSyncTimer = new() { Interval = 250 };
+    private readonly System.Windows.Forms.Timer switchCooldownTimer = new() { Interval = 3800 };
+    private readonly System.Windows.Forms.Timer boundsSaveTimer = new() { Interval = 600 };
     public bool PreviewActive => hardware.PreviewActive;
+    public string? ApplyingProfileId => activeSyncProfileId;
+    public bool IsWindowMaximized => WindowState == FormWindowState.Maximized;
 
     public MainForm(IMonitorController monitor, ProfileStore store)
     {
@@ -47,8 +51,8 @@ internal sealed partial class MainForm : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Canvas;
-        Size = new Size(1160, 740);
         MinimumSize = new Size(960, 640);
+        Size = ResolveInitialSize(store.Preferences);
         Padding = Padding.Empty;
         using var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("KtcZDeck.ico")!;
         using var source = new Icon(resource, 48, 48);
@@ -58,7 +62,17 @@ internal sealed partial class MainForm : Form
         tray = new(artwork, store, this);
         autoGame = new(store, async (id, current) => (await hardware.ApplyAsync(id, lifetime.Token, current)).Mismatches.Count,
             GameSwitched, tray.Report, GetQuietRemainingMs);
+        if (monitor is MonitorController concrete)
+        {
+            concrete.ShouldSuppressModeCascade = mode =>
+                store.Preferences.SyncPhysicalSlots && !PreviewActive && store.FindByDisplayMode(mode) != null;
+        }
         router = new(monitor, store, hardware, autoGame, keys, this, lifetime.Token);
+        boundsSaveTimer.Tick += (_, _) =>
+        {
+            boundsSaveTimer.Stop();
+            PersistWindowSize();
+        };
         hardware.PreviewChanged += OnPreviewChanged;
         monitor.StateChanged += StateChanged;
         monitor.ConnectionChanged += ConnectionChanged;
@@ -128,10 +142,47 @@ internal sealed partial class MainForm : Form
         }
     }
 
+    private static Size ResolveInitialSize(AppPreferences prefs)
+    {
+        var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+        int w = prefs.WindowWidth is >= 960 and <= 3840 ? prefs.WindowWidth.Value : 1180;
+        int h = prefs.WindowHeight is >= 640 and <= 2160 ? prefs.WindowHeight.Value : 760;
+        return new Size(Math.Min(w, Math.Max(960, work.Width - 40)), Math.Min(h, Math.Max(640, work.Height - 40)));
+    }
+
+    private void PersistWindowSize()
+    {
+        if (shuttingDown || !started || WindowState != FormWindowState.Normal || !Visible) return;
+        int w = Math.Max(MinimumSize.Width, Width);
+        int h = Math.Max(MinimumSize.Height, Height);
+        if (store.Preferences.WindowWidth == w && store.Preferences.WindowHeight == h) return;
+        try { store.SavePreferences(store.Preferences with { WindowWidth = w, WindowHeight = h }); }
+        catch (Exception ex) { AppLogger.Warn("Window", $"Failed to persist window size: {ex.Message}"); }
+    }
+
+    internal void PushHostStateSync()
+    {
+        if (shuttingDown || !CanPost) return;
+        PushEvent("host.stateSync", new
+        {
+            monitor = monitor.CurrentMonitor,
+            features = monitor.CurrentFeatures,
+            telemetry = monitor.CurrentTelemetry,
+            profiles = store.Profiles,
+            activeProfileId = store.ActiveProfileId,
+            applyingProfileId = activeSyncProfileId,
+            currentMatchedProcess = autoGame.CurrentMatchedProcess,
+            previewActive = hardware.PreviewActive,
+            previewLabel = hardware.PreviewLabel,
+            recentLogs = monitor.GetRecentLogs(),
+            isMaximized = IsWindowMaximized
+        });
+    }
+
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) => OnUiThread(() =>
     {
-        ExtendDdcQuiet(4500);
-        (monitor as MonitorController)?.RequestRediscover();
+        AppLogger.Info("Display", "DisplaySettingsChanged -> extending DDC quiet window (4000ms).");
+        ExtendDdcQuiet(4000);
     });
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
@@ -139,6 +190,7 @@ internal sealed partial class MainForm : Form
         if (e.Mode != PowerModes.Resume) return;
         OnUiThread(() =>
         {
+            AppLogger.Info("Power", "System resumed from sleep -> extending DDC quiet window (4500ms) and scheduling rediscover.");
             ExtendDdcQuiet(4500);
             (monitor as MonitorController)?.RequestRediscover();
         });
@@ -162,11 +214,17 @@ internal sealed partial class MainForm : Form
                 if (monitor.CurrentMonitor.DdcAvailable)
                 {
                     var matched = store.FindByDisplayMode(monitor.CurrentFeatures.DisplayMode);
-                    store.SetActive(matched?.Id);
+                    // Preserve a saved non-slot active profile (e.g. builtin-desktop) if current hardware matches its brightness/contrast/mode closely,
+                    // otherwise reflect the hardware slot only when no non-slot desktop profile is active.
+                    var existingActive = store.ActiveProfileId != null ? store.Profiles.FirstOrDefault(p => p.Id == store.ActiveProfileId) : null;
+                    var resolved = existingActive != null && existingActive.Slot == null
+                        ? existingActive
+                        : matched;
+                    store.SetActive(resolved?.Id);
                     PushEvent("profiles.activeChanged", new
                     {
-                        activeProfileId = matched?.Id,
-                        profileName = matched?.Name,
+                        activeProfileId = resolved?.Id,
+                        profileName = resolved?.Name,
                         displayMode = monitor.CurrentFeatures.DisplayMode,
                         source = "manual_sync",
                         syncing = false
@@ -174,9 +232,10 @@ internal sealed partial class MainForm : Form
                 }
                 OnUiThread(() =>
                 {
-                    try { autoGame.Refresh(evaluateNow: true); }
-                    catch (Exception ex) { tray.Report(ex.Message); }
+                    try { autoGame.Refresh(evaluateNow: true, applyDesktopIfOnDesktop: false); }
+                    catch (Exception ex) { AppLogger.Error("AutoGame", "Startup refresh failed", ex); tray.Report(ex.Message); }
                     UpdatePolling();
+                    PushHostStateSync();
                 });
             }
         }
@@ -199,28 +258,42 @@ internal sealed partial class MainForm : Form
         GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == 0 || pid == lastForegroundPid) return;
         lastForegroundPid = pid;
-        // Switching into/out of fullscreen games (e.g. 1080p <-> 1280x960@400Hz CS2) triggers DP DSC link training.
-        // Hold DDC/CI completely quiet for 4s across process switches (including Alt+Tab back into this panel).
-        ExtendDdcQuiet(4000);
+        bool isSelf = pid == (uint)Environment.ProcessId;
+        bool nowFullscreen = !isSelf && IsExclusiveFullscreenRunning();
+        bool nowGame = !isSelf && autoGame.IsRuleProcessWindow(hwnd);
+        // Only engage the 3.8s DP DSC link-training guard when entering/leaving games or fullscreen windows;
+        // normal desktop window switches (e.g. browser <-> Z-Deck) stay responsive without freezing active polling.
+        bool needsQuiet = nowGame || nowFullscreen || lastForegroundWasGameOrFullscreen;
+        lastForegroundWasGameOrFullscreen = nowGame || nowFullscreen;
+        if (needsQuiet)
+        {
+            AppLogger.Info("Guard", $"Foreground game/fullscreen transition (game={nowGame}, fullscreen={nowFullscreen}) -> 3800ms DDC quiet.");
+            ExtendDdcQuiet(3800);
+        }
     }
 
     private void UpdatePolling()
     {
         if (!started) return;
+        string prevMode = monitor.CurrentTelemetry.PollingMode;
+        string nextMode;
         if (shuttingDown || !store.Preferences.OsdSyncEnabled || GetQuietRemainingMs() > 0)
         {
-            monitor.SetPollingMode("paused");
-            return;
+            nextMode = "paused";
         }
-        bool foregroundPanel = Visible && WindowState != FormWindowState.Minimized && isFocused && !IsExclusiveFullscreenRunning();
-        if (foregroundPanel)
+        else if (Visible && WindowState != FormWindowState.Minimized && isFocused && !IsExclusiveFullscreenRunning())
         {
-            monitor.SetPollingMode("active");
-            return;
+            nextMode = "active";
         }
-        // When panel is in background/tray (including steady-state fullscreen CS2 after 4s link-training guard),
-        // use "idle" mode which performs ONLY one lightweight 0xDC read every 1.2s so physical 1/2/3 buttons work in-game.
-        monitor.SetPollingMode(store.Preferences.SyncPhysicalSlots ? "idle" : "paused");
+        else
+        {
+            // When panel is in background/tray (including steady-state fullscreen CS2 after link-training guard),
+            // use "idle" mode which performs ONLY one lightweight 0xDC read every 1.2s so physical 1/2/3 buttons work in-game.
+            nextMode = store.Preferences.SyncPhysicalSlots ? "idle" : "paused";
+        }
+        monitor.SetPollingMode(nextMode);
+        if (nextMode != prevMode && CanPost)
+            PushEvent("monitor.connectionChanged", new MonitorConnectionChangedEventArgs(monitor.CurrentMonitor, monitor.CurrentTelemetry));
     }
 
     protected override void OnActivated(EventArgs e)
@@ -228,8 +301,8 @@ internal sealed partial class MainForm : Form
         base.OnActivated(e);
         isFocused = true;
         if (!started || shuttingDown) return;
-        // Respect any active 4s DP link-retraining quiet window before resuming active polling.
-        int delay = Math.Max(550, GetQuietRemainingMs());
+        // Respect any active DP link-retraining quiet window, otherwise resume active polling briskly (250ms).
+        int delay = Math.Max(250, GetQuietRemainingMs());
         resumeSyncTimer.Stop();
         resumeSyncTimer.Interval = delay;
         resumeSyncTimer.Start();
@@ -241,7 +314,7 @@ internal sealed partial class MainForm : Form
         isFocused = false;
         resumeSyncTimer.Stop();
         if (!started || shuttingDown) return;
-        ExtendDdcQuiet(4000);
+        UpdatePolling();
     }
 
     private bool IsExclusiveFullscreenRunning()
@@ -276,30 +349,46 @@ internal sealed partial class MainForm : Form
     {
         base.OnVisibleChanged(e);
         UpdatePolling();
-        if (Visible && started && !shuttingDown) _ = EnsureBrowserAsync();
+        if (!started || shuttingDown) return;
+        if (Visible)
+        {
+            CancelTrayTrimAndSync();
+            _ = EnsureBrowserAsync();
+        }
+        else
+        {
+            ScheduleTrayTrim();
+        }
     }
 
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
         if (!started || shuttingDown) return;
-        if (WindowState == FormWindowState.Minimized) Hide();
+        // Minimize keeps the window on the taskbar; closing hides to tray when CloseToTray is enabled.
         UpdatePolling();
+        PushEvent("window.stateChanged", new { maximized = IsWindowMaximized });
+        if (WindowState == FormWindowState.Normal && Visible)
+        {
+            boundsSaveTimer.Stop();
+            boundsSaveTimer.Start();
+        }
     }
 
     public void SetPreferences(AppPreferences next)
     {
         var old = store.Preferences;
         bool startupChanged = old.LaunchAtStartup != next.LaunchAtStartup;
-        bool gamesChanged = old.AutoGameModeEnabled != next.AutoGameModeEnabled ||
-            old.DefaultDesktopProfileId != next.DefaultDesktopProfileId;
+        bool autoEnabledChanged = old.AutoGameModeEnabled != next.AutoGameModeEnabled;
+        bool desktopChanged = old.DefaultDesktopProfileId != next.DefaultDesktopProfileId;
         if (startupChanged) StartupManager.SetEnabled(next.LaunchAtStartup);
         try
         {
             store.SavePreferences(next);
             TopMost = next.AlwaysOnTop;
             if (next.OsdSyncEnabled != old.OsdSyncEnabled || next.SyncPhysicalSlots != old.SyncPhysicalSlots) UpdatePolling();
-            if (gamesChanged) autoGame.Refresh(evaluateNow: true);
+            if (autoEnabledChanged) autoGame.Refresh(evaluateNow: next.AutoGameModeEnabled, applyDesktopIfOnDesktop: false);
+            else if (desktopChanged) autoGame.Refresh(evaluateNow: false);
         }
         catch
         {
@@ -309,9 +398,32 @@ internal sealed partial class MainForm : Form
                 store.SavePreferences(old);
                 TopMost = old.AlwaysOnTop;
                 UpdatePolling();
-                if (gamesChanged) autoGame.Refresh(evaluateNow: true);
+                if (autoEnabledChanged || desktopChanged) autoGame.Refresh(evaluateNow: false);
             }
             throw;
+        }
+    }
+
+    public void NotifyManualDisplayModeChanged(int mode)
+    {
+        autoGame.NotifyManualSelection();
+        // When user switches 0xDC directly via the sidebar dropdown, clear any mismatched active profile badge.
+        var current = store.ActiveProfileId != null ? store.Profiles.FirstOrDefault(p => p.Id == store.ActiveProfileId) : null;
+        if (current != null)
+        {
+            var matchedSlot = store.FindByDisplayMode(mode);
+            if (matchedSlot?.Id != current.Id)
+            {
+                store.SetActive(null);
+                PushEvent("profiles.activeChanged", new
+                {
+                    activeProfileId = (string?)null,
+                    profileName = (string?)null,
+                    displayMode = mode,
+                    source = "manual_mode",
+                    syncing = false
+                });
+            }
         }
     }
 
@@ -376,12 +488,20 @@ internal sealed partial class MainForm : Form
         ShowHud("OSD SYNC", result.Telemetry.SyncState == "synced" ? "已读取显示器当前设置" : "部分寄存器未能读取");
     }
 
-    private void GameSwitched(string? processName, DisplayProfile profile, int mismatches)
+    private void GameSwitched(string? processName, DisplayProfile profile, int mismatches, bool showHud)
     {
         var detail = processName ?? "已返回桌面";
         if (mismatches > 0) detail += $" · {mismatches} 项未通过核验";
-        ShowHud(profile.Name, detail);
+        if (showHud) ShowHud(profile.Name, detail);
         PushEvent("autogame.switched", new { processName, profileId = profile.Id, profileName = profile.Name });
+        PushEvent("profiles.activeChanged", new
+        {
+            activeProfileId = profile.Id,
+            profileName = profile.Name,
+            displayMode = monitor.CurrentFeatures.DisplayMode,
+            source = "autogame",
+            syncing = false
+        });
     }
 
     private async Task HotkeyAsync(string action)
@@ -424,7 +544,7 @@ internal sealed partial class MainForm : Form
                             _ => throw PanelException.Invalid($"未知快捷键动作：{action}")
                         };
                     }, exclusive: true, lifetime.Token);
-                    string label = result.Key switch { "brightness" => "亮度", "blackEqualizer" => "暗部平衡", _ => "DAC / MPRT" };
+                    string label = result.Key switch { "brightness" => "亮度", "blackEqualizer" => "暗部平衡", _ => "MPRT (低亮插黑)" };
                     string value = result.ActualValue switch { true => "ON", false => "OFF", var n => n.ToString() ?? "—" };
                     summary = result.Accepted ? $"{label} · {value}" : $"{label} · {value}（硬件锁定）";
                     ShowHud(label, result.Accepted ? value : $"{value} · 硬件拒绝修改",
@@ -469,6 +589,8 @@ internal sealed partial class MainForm : Form
         var matched = store.FindByDisplayMode(displayMode);
         store.SetActive(matched?.Id);
         bool willSync = matched != null && store.Preferences.SyncPhysicalSlots;
+        activeSyncProfileId = willSync && matched != null ? matched.Id : null;
+        AppLogger.Info("PhysicalSync", $"External 0xDC -> #{displayMode} (matched={matched?.Name ?? "none"}, willSync={willSync})");
         PushEvent("profiles.activeChanged", new
         {
             activeProfileId = matched?.Id,
@@ -483,6 +605,8 @@ internal sealed partial class MainForm : Form
 
     private async Task SyncPhysicalSlotAsync(int seq, string profileId, int expectedDisplayMode)
     {
+        string? completedName = null;
+        bool succeeded = false;
         try
         {
             await Task.Delay(180, lifetime.Token);
@@ -491,33 +615,39 @@ internal sealed partial class MainForm : Form
             var profile = store.Get(profileId);
             var result = await hardware.ApplyToCurrentModeAsync(profileId, expectedDisplayMode, lifetime.Token);
             if (seq != physicalSlotSeq || shuttingDown) return;
-            PushEvent("profiles.activeChanged", new
-            {
-                activeProfileId = profile.Id,
-                profileName = profile.Name,
-                displayMode = expectedDisplayMode,
-                source = "physical_sync",
-                syncing = false
-            });
+            completedName = profile.Name;
+            succeeded = true;
             ShowHud(profile.Name, result.Mismatches.Count == 0
                 ? $"物理玩家 {expectedDisplayMode} · 已自动同步软件预设"
                 : $"物理玩家 {expectedDisplayMode} · {result.Mismatches.Count} 项受硬件限制");
         }
-        catch (OperationCanceledException) { }
-        catch (PanelException ex) when (ex.Code == "PREVIEW_ACTIVE") { }
+        catch (OperationCanceledException)
+        {
+            AppLogger.Info("PhysicalSync", $"Cancelled slot #{expectedDisplayMode} sync (superseded or shutdown).");
+        }
+        catch (PanelException ex) when (ex.Code == "PREVIEW_ACTIVE")
+        {
+            AppLogger.Info("PhysicalSync", $"Deferred slot #{expectedDisplayMode} sync because preview is active.");
+        }
         catch (Exception ex)
         {
-            if (!shuttingDown)
+            AppLogger.Error("PhysicalSync", $"Failed slot #{expectedDisplayMode} sync", ex);
+            if (!shuttingDown) tray.Report($"同步物理槽位失败：{ex.Message}");
+        }
+        finally
+        {
+            // Always clear syncing state for the latest sequence so the toolbar slot buttons can never get stuck spinning.
+            if (seq == physicalSlotSeq && !shuttingDown)
             {
+                activeSyncProfileId = null;
                 PushEvent("profiles.activeChanged", new
                 {
                     activeProfileId = store.ActiveProfileId,
-                    profileName = (string?)null,
-                    displayMode = expectedDisplayMode,
-                    source = "physical_sync",
+                    profileName = succeeded ? completedName : null,
+                    displayMode = monitor.CurrentFeatures.DisplayMode,
+                    source = succeeded ? "physical_sync" : "physical_sync_end",
                     syncing = false
                 });
-                tray.Report($"同步物理槽位失败：{ex.Message}");
             }
         }
     }
@@ -624,8 +754,7 @@ internal sealed partial class MainForm : Form
     {
         if (m.Msg == 0x007E) // WM_DISPLAYCHANGE
         {
-            ExtendDdcQuiet(4500);
-            (monitor as MonitorController)?.RequestRediscover();
+            ExtendDdcQuiet(4000);
         }
         if (m.Msg == 0x0024) // WM_GETMINMAXINFO: clamp maximized bounds to monitor work area so taskbar is never covered.
         {
@@ -677,6 +806,11 @@ internal sealed partial class MainForm : Form
             resumeSyncTimer.Dispose();
             switchCooldownTimer.Stop();
             switchCooldownTimer.Dispose();
+            boundsSaveTimer.Stop();
+            boundsSaveTimer.Dispose();
+            trayTrimTimer.Stop();
+            trayTrimTimer.Dispose();
+            DisposeBrowserSurface();
             autoGame.Dispose(); keys.Dispose(); tray.Dispose(); hud.Dispose();
             lifetime.Dispose();
             artwork.Dispose();

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, RotateCcw, Save } from 'lucide-react';
+import { AlertTriangle, FileText, FolderOpen, RefreshCw, RotateCcw, Save } from 'lucide-react';
 import { useMonitor } from '../store/MonitorContext';
 import {
   ASPECT_RATIO_OPTIONS, DEFAULT_DISPLAY_MODE_LABELS, INPUT_SOURCE_OPTIONS, OSD_STYLE_OPTIONS,
@@ -18,10 +18,16 @@ const styles = [...OSD_STYLE_OPTIONS, { value: 4, label: '#4' }, { value: 5, lab
 const preferenceSwitches = [
   ['launchAtStartup', '开机自动启动', undefined],
   ['startMinimizedToTray', '启动时静默进入托盘', undefined],
-  ['closeToTray', '关闭窗口时最小化到托盘', undefined],
+  ['closeToTray', '关闭窗口时最小化到托盘', '最小化按钮保留在任务栏，关闭按钮隐藏至托盘'],
   ['osdSyncEnabled', 'OSD 双向同步', '实体 OSD 改动实时回写到面板'],
-  ['syncPhysicalSlots', '物理控制器 1/2/3 键联动 GAMER 槽位', '游戏内按实体键自动切换对应槽位（含 4s 切屏护盾）'],
+  ['syncPhysicalSlots', '物理控制器 1/2/3 键联动 GAMER 槽位', '游戏内按实体键自动补刷对应槽位（含 400Hz 防黑屏护盾）'],
 ] as const satisfies ReadonlyArray<readonly [keyof AppPreferences, string, string | undefined]>;
+
+function formatRefreshRate(hz: number): string {
+  if (!hz || hz <= 0) return '—';
+  const rounded = Math.round(hz);
+  return Math.abs(hz - rounded) > 0.05 ? `${rounded} Hz (${hz.toFixed(2)} Hz)` : `${rounded} Hz`;
+}
 
 function ModeLabels() {
   const { preferences, updatePreferences } = useMonitor();
@@ -45,20 +51,54 @@ function ModeLabels() {
 }
 
 function MonitorInfo({ monitor }: { monitor: MonitorIdentity }) {
+  const { readCapabilities } = useMonitor();
+  const { busy, run } = usePanelAction();
+  const offline = !monitor.connected || !monitor.ddcAvailable;
   return <Card title="硬件信息" caption="Monitor Identity">
     <div className="zd-pad zd-form">
       <dl className="zd-data"><dt>型号 / 厂商</dt><dd>{monitor.modelName} · {monitor.manufacturer}</dd>
         <dt>设备路径</dt><dd className="zd-mono select-text" style={{ fontSize: 11 }}>{monitor.devicePath}</dd>
         <dt>EDID / PnP ID</dt><dd className="zd-mono select-text" style={{ fontSize: 11 }}>{monitor.id}</dd>
-        <dt>分辨率 / 刷新率</dt><dd>{monitor.width} × {monitor.height} · {monitor.refreshRateHz || '—'} Hz</dd>
+        <dt>分辨率 / 刷新率</dt><dd>{monitor.width} × {monitor.height} · {formatRefreshRate(monitor.refreshRateHz)}</dd>
         <dt>累计通电 · 0xC0</dt><dd>{monitor.usageHours === null ? '未读出' : monitor.usageHours + ' h'}</dd></dl>
-      <details className="zd-details"><summary>MCCS Capabilities / EDID 原始数据</summary>
-        <textarea className="zd-input zd-mono" style={{ marginTop: 8, fontSize: 11 }} rows={4} readOnly aria-label="MCCS Capabilities 原始串"
-          value={monitor.capabilitiesRaw || '硬件未返回 Capabilities'} />
-        <p className="zd-note" style={{ marginTop: 4, fontSize: 11.5 }}>当前硬件接口仅提供上方设备 ID，未提供独立 SN 或原始 EDID 字节。</p>
+      <details className="zd-details"><summary>MCCS Capabilities（按需读取并本地缓存）</summary>
+        <div className="zd-form" style={{ marginTop: 8 }}>
+          <textarea className="zd-input zd-mono" style={{ fontSize: 11 }} rows={3} readOnly aria-label="MCCS Capabilities 原始串"
+            value={monitor.capabilitiesRaw || '默认跳过启动读取以避免 400Hz AUX 分段干扰；点击下方按钮可按需读取并本地缓存。'} />
+          <div className="zd-actions">
+            <button type="button" className="zd-btn zd-small" disabled={busy || offline}
+              onClick={() => void run('读取 Capabilities', readCapabilities)}>
+              <RefreshCw className={busy ? 'zd-spin' : undefined} />{monitor.capabilitiesRaw ? '重新读取 Capabilities' : '按需读取 Capabilities'}
+            </button>
+          </div>
+        </div>
       </details>
     </div>
   </Card>;
+}
+
+function AppLogsViewer() {
+  const { getAppLogs, openLogFolder } = useMonitor();
+  const [logText, setLogText] = useState<string | null>(null);
+  const [logPath, setLogPath] = useState<string>('');
+  const { busy, run } = usePanelAction();
+
+  return <div className="zd-pad zd-form">
+    <div className="zd-between">
+      <strong style={{ fontSize: 12.5, fontWeight: 650 }}>运行诊断日志</strong>
+      <div className="zd-actions" style={{ gap: 6 }}>
+        <button type="button" className="zd-btn zd-small" disabled={busy}
+          onClick={() => void run('加载运行日志', async () => {
+            const res = await getAppLogs();
+            setLogPath(res.logPath);
+            setLogText(res.lines.length ? res.lines.join('\n') : '暂无日志记录。');
+          })}><FileText />{logText ? '刷新日志' : '查看最近日志'}</button>
+        <button type="button" className="zd-btn zd-small" onClick={() => void openLogFolder()}><FolderOpen />打开目录</button>
+      </div>
+    </div>
+    {logPath && <div className="zd-note zd-mono break-all" style={{ fontSize: 10.5 }}>{logPath}</div>}
+    {logText !== null && <pre className="zd-log-box">{logText}</pre>}
+  </div>;
 }
 
 function PortGlyph({ dp }: { dp: boolean }) {
@@ -79,6 +119,7 @@ function InputPorts() {
     <div className={'zd-pad zd-form' + (input.flashed ? ' zd-flash' : '')}>
       <div className="zd-between"><span className="zd-note">当前连接 · <strong>{current?.label ?? monitor?.connectorType ?? '未知接口'}</strong></span>
         <LockBadge lockInfo={input.lockInfo} /></div>
+      {!current && <p className="zd-note" style={{ fontSize: 11.5 }}>25M1 固件不通过 <code className="zd-vcp">0x60</code> 回报当前端口编号（已由系统识别为 {monitor?.connectorType ?? 'DisplayPort'}），下方仍可直接点击切换。</p>}
       <div className="zd-key-grid zd-ports" role="group" aria-label="输入信号源">
         {INPUT_SOURCE_OPTIONS.map(port => <button type="button" className={'zd-key' + (port === current ? ' selected' : '')} key={port.value}
           aria-pressed={port === current} disabled={input.disabled || port === current} onClick={() => setPending(port.value)}>
@@ -131,11 +172,12 @@ export function SystemOsdPage() {
             onChange={enabled => void run('更新偏好', () => updatePreferences({ [key]: enabled }))} />)}
         </Card>
         <MonitorInfo monitor={monitor} />
-        <Card title="服务与诊断" caption="危险操作区" tone="warn" right={<AlertTriangle size={14} className="zd-warn" />}>
+        <Card title="服务与诊断" caption="危险操作与排障" tone="warn" right={<AlertTriangle size={14} className="zd-warn" />}>
           <div className="zd-pad zd-actions">
             <button type="button" className="zd-btn" disabled={offline} onClick={() => setReset('mode')}><RotateCcw />复位当前模式 · 0x0A</button>
             <button type="button" className="zd-btn zd-danger" disabled={offline} onClick={() => setReset('factory')}>恢复出厂设置 · 0x04</button>
           </div>
+          <AppLogsViewer />
           <RawVcpTools />
         </Card>
       </div>

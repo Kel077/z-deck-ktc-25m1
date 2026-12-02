@@ -36,8 +36,23 @@ public sealed partial class MonitorController : IMonitorController
     private bool _capabilitiesAttempted;
     private volatile bool _needsRediscovery;
     private long _idleInvalidatedAt;
+    private readonly Dictionary<string, string> _cachedCapabilities = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>When false, Discover skips segmented MCCS Capabilities AUX reads unless explicitly requested via ReadCapabilitiesAsync.</summary>
+    public bool AutoReadCapabilities { get; set; } = true;
+
+    /// <summary>When false, FullSync skips redundant telemetry registers already provided by DisplayConfig (0x22/0x32/0xBD/0xAE/0x7C/0xD6).</summary>
+    public bool IncludeRedundantTelemetryInSync { get; set; } = true;
+
+    /// <summary>Optional host hook returning true when an external 0xDC switch will be immediately taken over by a software profile sync.</summary>
+    public Func<int, bool>? ShouldSuppressModeCascade { get; set; }
 
     public static MonitorController CreateDefault() => new(new Win32DdcTransport(), new WindowsDisplayInfoProvider());
+
+    public static MonitorController CreateInteractiveDefault() => new(
+        new Win32DdcTransport(),
+        new WindowsDisplayInfoProvider(),
+        new DdcTimings(ActiveMs: 400));
 
     public MonitorController(IDdcTransport transport, IDisplayInfoProvider displayInfoProvider)
         : this(transport, displayInfoProvider, new DdcTimings()) { }
@@ -123,12 +138,46 @@ public sealed partial class MonitorController : IMonitorController
 
     public void SetPollingMode(string mode)
     {
+        string prev = _poll.Mode;
         _poll.SetMode(mode);
-        if (mode == "idle")
+        if (mode == "idle" && prev != "idle")
             Interlocked.Exchange(ref _idleInvalidatedAt, Stopwatch.GetTimestamp());
     }
 
     public void RequestRediscover() => _needsRediscovery = true;
+
+    public void SeedCachedCapabilities(string monitorId, string? capabilitiesRaw)
+    {
+        if (string.IsNullOrWhiteSpace(monitorId) || string.IsNullOrWhiteSpace(capabilitiesRaw)) return;
+        lock (_logGate) _cachedCapabilities[monitorId] = capabilitiesRaw;
+    }
+
+    public Task<string?> ReadCapabilitiesAsync(CancellationToken ct = default) =>
+        _bus.Enqueue(token =>
+        {
+            var device = Device;
+            _capabilitiesAttempted = true;
+            uint length = _bus.Transfer(() => _transport.GetCapabilitiesLength(device), token, maxAttempts: 1, isRead: true);
+            string raw = _bus.Transfer(() => _transport.ReadCapabilities(device, length), token, maxAttempts: 1, isRead: true);
+            _monitor = _monitor with { CapabilitiesRaw = raw };
+            if (!string.IsNullOrWhiteSpace(_monitor.Id))
+            {
+                lock (_logGate) _cachedCapabilities[_monitor.Id] = raw;
+            }
+            Publish();
+            return (string?)raw;
+        }, ct);
+
+    private static bool IsHandleInvalidatedError(Exception ex) =>
+        ex is System.ComponentModel.Win32Exception w32 &&
+        w32.NativeErrorCode is 6 or unchecked((int)0xC0262583) or unchecked((int)0xC0262582);
+
+    private void TryReopenHandleInPlace(Exception ex, CancellationToken ct)
+    {
+        if (!IsHandleInvalidatedError(ex) || ct.IsCancellationRequested) return;
+        try { Discover(force: false, ct, allowCapabilities: false); }
+        catch { /* Let the caller's normal retry/failure handling report the transport error. */ }
+    }
 
     private void InvalidateNonModeFreshness()
     {
@@ -140,7 +189,7 @@ public sealed partial class MonitorController : IMonitorController
     {
         if (!_lastObservedAt.TryGetValue(code, out var ts)) return false;
         if (code != 0xDC && ts <= Interlocked.Read(ref _idleInvalidatedAt)) return false;
-        return _timings.VerifyMs <= 0 || Stopwatch.GetElapsedTime(ts).TotalSeconds < 10;
+        return _timings.VerifyMs <= 0 || Stopwatch.GetElapsedTime(ts).TotalSeconds < 25;
     }
 
     public Task<(MonitorIdentity Monitor, MonitorFeatures Features, SyncTelemetry Telemetry)> SyncAllAsync(
@@ -154,11 +203,19 @@ public sealed partial class MonitorController : IMonitorController
     private RawVcpReadResult Read(DdcMonitor device, byte code, string op, CancellationToken ct, int? expected = null, int maxAttempts = 3)
     {
         double latency = 0;
-        var reading = _bus.Transfer(() => _transport.Read(device, code), ct, (v, ms, error) =>
+        var currentDevice = device;
+        var reading = _bus.Transfer(() => _transport.Read(ReferenceEquals(currentDevice, _device) ? Device : currentDevice, code), ct, (v, ms, error) =>
         {
             latency = ms;
             Log(code, op, expected, error == null ? v : null, ms, error);
-        }, maxAttempts);
+        }, maxAttempts, isRead: true, onRetryableFailure: ex =>
+        {
+            if (ReferenceEquals(currentDevice, _device))
+            {
+                TryReopenHandleInPlace(ex, ct);
+                if (_device != null) currentDevice = _device;
+            }
+        });
         return new(code, reading.Current, reading.Max, reading.Type, latency);
     }
 
@@ -207,6 +264,11 @@ public sealed partial class MonitorController : IMonitorController
             _capabilitiesAttempted = false;
             _features = new();
             _telemetry = new();
+            lock (_logGate)
+            {
+                if (_cachedCapabilities.TryGetValue(identity.Id, out var cached))
+                    identity.CapabilitiesRaw = cached;
+            }
         }
         else
         {
@@ -214,14 +276,26 @@ public sealed partial class MonitorController : IMonitorController
             identity.UsageHours = _monitor.UsageHours;
             // Never re-issue MCCS CapabilitiesRequest on the same monitor; repeated segmented AUX reads can blank MStar 400Hz panels.
             identity.CapabilitiesRaw = _monitor.CapabilitiesRaw;
+            if (identity.CapabilitiesRaw == null)
+            {
+                lock (_logGate)
+                {
+                    if (_cachedCapabilities.TryGetValue(identity.Id, out var cached))
+                        identity.CapabilitiesRaw = cached;
+                }
+            }
         }
         _monitor = identity;
-        if (!allowCapabilities || _device is not { HasPhysicalHandle: true } device || identity.CapabilitiesRaw != null || _capabilitiesAttempted) return;
+        if (!allowCapabilities || !AutoReadCapabilities || _device is not { HasPhysicalHandle: true } device || identity.CapabilitiesRaw != null || _capabilitiesAttempted) return;
         _capabilitiesAttempted = true;
         try
         {
-            uint length = _bus.Transfer(() => _transport.GetCapabilitiesLength(device), ct, maxAttempts: 1);
-            identity.CapabilitiesRaw = _bus.Transfer(() => _transport.ReadCapabilities(device, length), ct, maxAttempts: 1);
+            uint length = _bus.Transfer(() => _transport.GetCapabilitiesLength(device), ct, maxAttempts: 1, isRead: true);
+            identity.CapabilitiesRaw = _bus.Transfer(() => _transport.ReadCapabilities(device, length), ct, maxAttempts: 1, isRead: true);
+            if (!string.IsNullOrWhiteSpace(identity.Id) && !string.IsNullOrWhiteSpace(identity.CapabilitiesRaw))
+            {
+                lock (_logGate) _cachedCapabilities[identity.Id] = identity.CapabilitiesRaw;
+            }
         }
         catch (Exception ex) when (IsBusFailure(ex)) { /* Private VCPs can work without an MCCS capabilities reply. */ }
     }
@@ -239,6 +313,7 @@ public sealed partial class MonitorController : IMonitorController
             {
                 foreach (var field in Ktc25M1VcpMap.Readable)
                 {
+                    if (!IncludeRedundantTelemetryInSync && ShouldSkipDuringFastSync(field, force)) continue;
                     bool ok = Refresh(field, source == "cascade" ? "CASCADE" : "GET", changed, ct, out _);
                     if (field.SetValue == null || field.Access == VcpAccess.Conditional) continue;
                     if (ok) successes++;
@@ -273,6 +348,13 @@ public sealed partial class MonitorController : IMonitorController
             _telemetry = _telemetry with { SyncState = _monitor.Connected ? "degraded" : "disconnected" };
         }
         finally { Publish(source, changed); }
+    }
+
+    private bool ShouldSkipDuringFastSync(VcpFeatureDescriptor field, bool force)
+    {
+        if (field.Code == 0xC0) return !force && _monitor.UsageHours.HasValue;
+        // DisplayConfig already reports active resolution & refresh rate; skip slow redundant telemetry/unused OSD language reads.
+        return field.Code is 0x22 or 0x32 or 0xBD or 0xAE or 0x7C or 0xD6 or 0xCB;
     }
 
     private bool LightRediscover(CancellationToken ct, int baseBackoffMs, bool publishOnSuccess = true)

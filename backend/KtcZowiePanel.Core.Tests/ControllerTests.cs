@@ -213,4 +213,140 @@ public class ControllerTests
         Assert.Equal(25, good.ReadbackCurrent);
         Assert.Equal(25, rig.Controller.CurrentFeatures.BlueLightFilter);
     }
+
+    [Fact]
+    public async Task OnDemandCapabilitiesAndFastSyncSkipRedundantTelemetry()
+    {
+        var fake = new FakeDdcTransport();
+        await using var controller = new MonitorController(fake, new FakeDisplayInfoProvider(), Rig.Fast)
+        {
+            AutoReadCapabilities = false,
+            IncludeRedundantTelemetryInSync = false
+        };
+        controller.SetPollingMode("paused");
+        await controller.InitializeAsync();
+        Assert.Null(controller.CurrentMonitor.CapabilitiesRaw);
+        Assert.Equal(688, controller.CurrentMonitor.UsageHours);
+        Assert.DoesNotContain(fake.Calls, c => c.Code is 0x22 or 0x32 or 0xAE or 0x7C or 0xD6 or 0xCB);
+
+        // Second non-forced sync skips 0xC0 usageHours since it is already known.
+        fake.Calls.Clear();
+        await controller.SyncAllAsync(force: false);
+        Assert.DoesNotContain(fake.Calls, c => c.Code == 0xC0);
+
+        // Explicit on-demand capabilities read populates MonitorIdentity.
+        string? raw = await controller.ReadCapabilitiesAsync();
+        Assert.Contains("(monitor)", raw);
+        Assert.Contains("(monitor)", controller.CurrentMonitor.CapabilitiesRaw);
+    }
+
+    [Fact]
+    public async Task SeededCapabilitiesAreRestoredWithoutIssuingCapabilitiesRead()
+    {
+        var fake = new FakeDdcTransport();
+        await using var controller = new MonitorController(fake, new FakeDisplayInfoProvider(), Rig.Fast)
+        {
+            AutoReadCapabilities = true
+        };
+        controller.SeedCachedCapabilities(FakeDdcTransport.Ktc.DeviceId, "(cached-caps)");
+        controller.SetPollingMode("paused");
+        await controller.InitializeAsync();
+        Assert.Equal("(cached-caps)", controller.CurrentMonitor.CapabilitiesRaw);
+        Assert.DoesNotContain(fake.Calls, c => c.Op == "CAPS");
+    }
+
+    [Fact]
+    public async Task InvalidHandleErrorTriggersInPlaceRediscoveryAndRecoversWrite()
+    {
+        await using var rig = await Rig.Open();
+        bool threwOnce = false;
+        rig.Device.Before = call =>
+        {
+            if (call.Op == "SET" && call.Code == 0x10 && !threwOnce)
+            {
+                threwOnce = true;
+                throw new System.ComponentModel.Win32Exception(unchecked((int)0xC0262583), "Invalid physical monitor handle");
+            }
+        };
+        var result = await rig.Controller.SetFeatureAsync("brightness", 66);
+        Assert.True(result.Accepted);
+        Assert.Equal(66, result.ActualValue);
+        Assert.Equal(66, rig.Controller.CurrentFeatures.Brightness);
+    }
+
+    [Fact]
+    public async Task ApplySnapshotSkipsRedundantVerifyForUntouchedFieldsWhenNoMasterChanges()
+    {
+        await using var rig = await Rig.Open();
+        rig.Controller.SetPollingMode("active");
+        // Perform a sync so cache is fresh, then apply a snapshot changing only contrast while brightness matches.
+        await rig.Controller.SyncAllAsync();
+        rig.Device.Calls.Clear();
+
+        var snap = new ProfileSnapshot { Brightness = 80, Contrast = 62 };
+        var res = await rig.Controller.ApplySnapshotAsync(snap);
+
+        Assert.Empty(res.Mismatches);
+        Assert.Equal(62, rig.Controller.CurrentFeatures.Contrast);
+        // Brightness was already 80 in fresh cache and no cascade master changed -> zero GET/SET on 0x10!
+        Assert.DoesNotContain(rig.Device.Calls, c => c.Code == 0x10);
+        // Contrast changed -> SET + VERIFY(GET) on 0x12.
+        Assert.Contains(rig.Device.Calls, c => c.Op == "SET" && c.Code == 0x12);
+        Assert.Contains(rig.Device.Calls, c => c.Op == "GET" && c.Code == 0x12);
+    }
+
+    [Fact]
+    public async Task ApplySnapshotRetriesBurstDroppedRegisterAndConverges()
+    {
+        int setAttempts = 0;
+        var fastWithVerify = Rig.Fast with { VerifyMs = 1 };
+        await using var rig = await Rig.Open(fake =>
+        {
+            fake.Accept = call =>
+            {
+                if (call.Op == "SET" && call.Code == 0x10)
+                {
+                    setAttempts++;
+                    // Simulate MStar MCU silently dropping the first write in a burst.
+                    return setAttempts > 1;
+                }
+                return true;
+            };
+        }, timings: fastWithVerify);
+
+        var res = await rig.Controller.ApplySnapshotAsync(new ProfileSnapshot { Brightness = 64, Contrast = 58 });
+
+        Assert.Empty(res.Mismatches);
+        Assert.Equal(2, setAttempts);
+        Assert.Equal(64, rig.Controller.CurrentFeatures.Brightness);
+        Assert.Equal(58, rig.Controller.CurrentFeatures.Contrast);
+    }
+
+    [Fact]
+    public async Task ApplySnapshotGroupsStalePreReadsBeforeBurstWritesWithoutInterleaving()
+    {
+        var fastWithVerify = Rig.Fast with { VerifyMs = 1 };
+        await using var rig = await Rig.Open(timings: fastWithVerify);
+        // Simulate returning from idle so non-mode cache is stale.
+        rig.Controller.SetPollingMode("idle");
+        rig.Controller.SetPollingMode("active");
+        rig.Device.Calls.Clear();
+
+        var res = await rig.Controller.ApplySnapshotAsync(new ProfileSnapshot
+        {
+            Brightness = 70,
+            Contrast = 56,
+            BlackEqualizer = 50,
+            Sharpness = 7
+        });
+
+        Assert.Empty(res.Mismatches);
+        var calls = rig.Device.Calls.ToArray();
+        int firstSetIdx = Array.FindIndex(calls, c => c.Op == "SET");
+        int lastSetIdx = Array.FindLastIndex(calls, c => c.Op == "SET");
+        Assert.True(firstSetIdx >= 4, $"Expected all 4 stale pre-read GETs before first SET, got firstSetIdx={firstSetIdx}");
+        // Between first SET and last SET, zero GETs should be interleaved.
+        var midCalls = calls[firstSetIdx..(lastSetIdx + 1)];
+        Assert.All(midCalls, c => Assert.Equal("SET", c.Op));
+    }
 }

@@ -194,6 +194,7 @@ export interface DisplayProfile {
   author?: string;
   slot: ProfileSlot;
   isBuiltIn?: boolean;
+  userModified?: boolean;
   createdAt: string;
   updatedAt: string;
   settings: ProfileSnapshot;
@@ -269,6 +270,7 @@ export interface BootstrapPayload {
   telemetry: SyncTelemetry;
   profiles: DisplayProfile[];
   activeProfileId: string | null;
+  applyingProfileId?: string | null;
   autoGameRules: AutoGameRule[];
   hotkeys: HotkeyBinding[];
   preferences: AppPreferences;
@@ -276,6 +278,7 @@ export interface BootstrapPayload {
   previewActive?: boolean;
   previewLabel?: string | null;
   currentMatchedProcess?: string | null;
+  isMaximized?: boolean;
 }
 
 export interface SetFeatureResult {
@@ -326,10 +329,10 @@ export const DEFAULT_DISPLAY_MODE_LABELS: Record<string, string> = {
 export const OVERDRIVE_OPTIONS = [
   { value: 1, label: 'Off', sub: '关闭' },
   { value: 2, label: 'Standard', sub: '标准' },
-  { value: 3, label: 'Advanced', sub: '高速', badge: '400Hz 推荐' },
+  { value: 3, label: 'Advanced', sub: '400Hz 推荐' },
   { value: 4, label: 'Ultra Fast', sub: '极速' },
   { value: 5, label: 'Auto', sub: '动态 OD' },
-  { value: 6, label: 'User', sub: '100档自定义' },
+  { value: 6, label: 'User', sub: '自定义' },
 ] as const;
 
 export const COLOR_TEMP_OPTIONS = [
@@ -458,7 +461,7 @@ export const FEATURE_LABELS_ZH: Record<string, string> = {
   sharpness: '锐度',
   overdrive: '响应速度 OD',
   overdriveUser: '自定义 OD',
-  mprt: 'DAC / MPRT',
+  mprt: 'MPRT (低亮插黑)',
   colorTemp: '色温',
   colorTempRed: '色温 R',
   colorTempGreen: '色温 G',

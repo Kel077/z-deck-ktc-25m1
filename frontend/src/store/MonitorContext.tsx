@@ -50,6 +50,20 @@ export interface PreviewState {
   profileDraft?: DisplayProfile;
 }
 
+interface HostStateSyncPayload {
+  monitor: MonitorIdentity;
+  features: MonitorFeatures;
+  telemetry: SyncTelemetry;
+  profiles: DisplayProfile[];
+  activeProfileId: string | null;
+  applyingProfileId?: string | null;
+  currentMatchedProcess?: string | null;
+  previewActive?: boolean;
+  previewLabel?: string | null;
+  recentLogs?: BusLogEntry[];
+  isMaximized?: boolean;
+}
+
 interface MonitorContextValue {
   loading: boolean;
   isMock: boolean;
@@ -61,6 +75,7 @@ interface MonitorContextValue {
   setImportModalOpen: (open: boolean) => void;
   captureModalOpen: boolean;
   setCaptureModalOpen: (open: boolean) => void;
+  isMaximized: boolean;
 
   monitor: MonitorIdentity | null;
   features: MonitorFeatures | null;
@@ -81,6 +96,7 @@ interface MonitorContextValue {
   pushToast: (toast: Omit<UiToast, 'id'>) => void;
   dismissToast: (id: string) => void;
   syncAll: (force?: boolean) => Promise<void>;
+  readCapabilities: () => Promise<string | null>;
   setFeature: (key: FeatureKey, value: number | boolean, opts?: { debounceMs?: number }) => void;
   setColorVibrance: (level: number) => Promise<void>;
   resetSixAxis: (target: 'hue' | 'saturation' | 'both') => Promise<void>;
@@ -94,7 +110,10 @@ interface MonitorContextValue {
     gameTag?: string;
     slot?: ProfileSlot;
     overwriteProfileId?: string;
+    includeDisplayMode?: boolean;
+    includeAspectAndVrr?: boolean;
   }) => Promise<DisplayProfile | null>;
+  resetBuiltInProfile: (id: string) => Promise<DisplayProfile | null>;
   deleteProfile: (id: string) => Promise<void>;
   assignProfileSlot: (id: string, slot: ProfileSlot) => Promise<void>;
   startPreview: (settings: ProfileSnapshot, label: string, profileDraft?: DisplayProfile) => Promise<void>;
@@ -110,6 +129,8 @@ interface MonitorContextValue {
   updatePreferences: (patch: Partial<AppPreferences>) => Promise<void>;
   windowControl: (command: WindowCommand) => Promise<void>;
   testHud: (title?: string, subtitle?: string) => Promise<void>;
+  getAppLogs: () => Promise<{ lines: string[]; logPath: string }>;
+  openLogFolder: () => Promise<void>;
   simulateExternalOsd?: () => void;
 }
 
@@ -135,6 +156,7 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [captureModalOpen, setCaptureModalOpen] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
 
   const [monitor, setMonitor] = useState<MonitorIdentity | null>(null);
   const [features, setFeatures] = useState<MonitorFeatures | null>(null);
@@ -152,8 +174,23 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [preview, setPreview] = useState<PreviewState>({ active: false, label: '' });
   const [toasts, setToasts] = useState<UiToast[]>([]);
 
-  const debounceTimers = useRef<Map<string, number>>(new Map());
+  // Per-key serialized write queue + optimistic value protection prevents slider jitter/snap-back during polling or fast drags.
+  const debounceTimers = useRef<Map<FeatureKey, number>>(new Map());
+  const inFlightKeys = useRef<Set<FeatureKey>>(new Set());
+  const pendingWrites = useRef<Map<FeatureKey, number | boolean>>(new Map());
+  const optimisticValues = useRef<Map<FeatureKey, number | boolean>>(new Map());
   const flashTimers = useRef<Map<string, number>>(new Map());
+
+  const mergeIncomingFeatures = useCallback((incoming: MonitorFeatures): MonitorFeatures => {
+    if (optimisticValues.current.size === 0) return incoming;
+    let merged = incoming;
+    for (const [key, value] of optimisticValues.current.entries()) {
+      if (debounceTimers.current.has(key) || inFlightKeys.current.has(key) || pendingWrites.current.has(key)) {
+        merged = applyOptimisticFeature(merged, key, value);
+      }
+    }
+    return merged;
+  }, []);
 
   const pushToast = useCallback((toast: Omit<UiToast, 'id'>) => {
     const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -196,15 +233,17 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .then((data) => {
         if (!mounted) return;
         setMonitor(data.monitor);
-        setFeatures(data.features);
+        setFeatures(mergeIncomingFeatures(data.features));
         setTelemetry(data.telemetry);
         setProfiles(data.profiles);
         setActiveProfileId(data.activeProfileId);
+        setApplyingProfileId(data.applyingProfileId ?? null);
         setAutoGameRules(data.autoGameRules);
         setHotkeys(data.hotkeys);
         setPreferences(data.preferences);
         setLogs(data.recentLogs || []);
         setCurrentMatchedProcess(data.currentMatchedProcess ?? null);
+        setIsMaximized(Boolean(data.isMaximized));
         if (data.previewActive) {
           setPreview({ active: true, label: data.previewLabel || '实时预览' });
         }
@@ -217,9 +256,28 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
 
     const unsub = bridge.subscribe((ev: BridgeEvent) => {
-      if (ev.event === 'monitor.stateChanged') {
+      if (ev.event === 'host.stateSync') {
+        const p = ev.payload as HostStateSyncPayload;
+        setMonitor(p.monitor);
+        setFeatures(mergeIncomingFeatures(p.features));
+        setTelemetry(p.telemetry);
+        if (p.profiles) setProfiles(p.profiles);
+        setActiveProfileId(p.activeProfileId ?? null);
+        setApplyingProfileId(p.applyingProfileId ?? null);
+        setCurrentMatchedProcess(p.currentMatchedProcess ?? null);
+        setIsMaximized(Boolean(p.isMaximized));
+        if (p.recentLogs) setLogs(p.recentLogs);
+        setPreview((prev) =>
+          p.previewActive
+            ? { active: true, label: p.previewLabel || prev.label || '实时预览', profileDraft: prev.profileDraft }
+            : { active: false, label: '' }
+        );
+      } else if (ev.event === 'window.stateChanged') {
+        const p = ev.payload as { maximized: boolean };
+        setIsMaximized(Boolean(p.maximized));
+      } else if (ev.event === 'monitor.stateChanged') {
         const p = ev.payload as MonitorStateChangedPayload;
-        setFeatures(p.features);
+        setFeatures(mergeIncomingFeatures(p.features));
         setTelemetry(p.telemetry);
         if (p.source === 'osd_external' && p.changedKeys?.length) {
           triggerExternalFlash(p.changedKeys);
@@ -283,7 +341,7 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
       mounted = false;
       unsub();
     };
-  }, [bridge, pushToast, triggerExternalFlash]);
+  }, [bridge, mergeIncomingFeatures, pushToast, triggerExternalFlash]);
 
   const syncAll = useCallback(
     async (force = true) => {
@@ -299,63 +357,94 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
           telemetry: SyncTelemetry;
         }>('monitor.syncAll', { force });
         setMonitor(res.monitor);
-        setFeatures(res.features);
+        setFeatures(mergeIncomingFeatures(res.features));
         setTelemetry(res.telemetry);
-        pushToast({ tone: 'success', title: '全量硬件同步完成', detail: `${res.monitor.modelName} · ${Math.round(res.monitor.refreshRateHz)}Hz` });
+        pushToast({ tone: 'success', title: '硬件同步完成', detail: `${res.monitor.modelName} · ${Math.round(res.monitor.refreshRateHz)}Hz` });
       } catch (err) {
         setTelemetry((prev) => (prev && prev.syncState === 'syncing' ? { ...prev, syncState: prevState === 'syncing' ? 'degraded' : prevState } : prev));
         pushToast({ tone: 'error', title: '同步失败', detail: String((err as Error).message) });
       }
     },
-    [bridge, pushToast]
+    [bridge, mergeIncomingFeatures, pushToast]
   );
 
-  const commitFeatureWrite = useCallback(
-    async (key: FeatureKey, value: number | boolean) => {
+  const readCapabilities = useCallback(async () => {
+    try {
+      const res = await bridge.invoke<{ monitor: MonitorIdentity; capabilitiesRaw: string | null }>('monitor.readCapabilities');
+      setMonitor(res.monitor);
+      pushToast({ tone: 'success', title: '已读取并缓存 MCCS Capabilities' });
+      return res.capabilitiesRaw;
+    } catch (err) {
+      pushToast({ tone: 'error', title: '读取 Capabilities 失败', detail: String((err as Error).message) });
+      return null;
+    }
+  }, [bridge, pushToast]);
+
+  const drainFeatureKey = useCallback(
+    async (key: FeatureKey) => {
+      if (inFlightKeys.current.has(key)) return;
+      inFlightKeys.current.add(key);
       setBusyKeys((prev) => new Set(prev).add(key));
+      let lastRes: SetFeatureResult | null = null;
       try {
-        const res = await bridge.invoke<SetFeatureResult>('monitor.setFeature', { key, value });
-        setFeatures(res.features);
-        // Coalesced intermediate slider requests return superseded=true and must not trigger false hardware-lock alerts.
-        if (!res.accepted && !res.superseded) {
-          pushToast({
-            tone: 'warn',
-            title: `${FEATURE_LABELS_ZH[key] ?? key} 已被硬件锁定`,
-            detail: res.lockedReason || `固件回读维持 ${String(res.actualValue)}`,
-          });
+        while (pendingWrites.current.has(key)) {
+          const nextValue = pendingWrites.current.get(key)!;
+          pendingWrites.current.delete(key);
+          try {
+            const res = await bridge.invoke<SetFeatureResult>('monitor.setFeature', { key, value: nextValue });
+            lastRes = res;
+            if (!res.accepted && !res.superseded && !pendingWrites.current.has(key)) {
+              pushToast({
+                tone: 'warn',
+                title: `${FEATURE_LABELS_ZH[key] ?? key} 已被硬件锁定`,
+                detail: res.lockedReason || `固件回读维持 ${String(res.actualValue)}`,
+              });
+            }
+          } catch (err) {
+            if (err instanceof RpcError && err.code === 'CANCELLED') continue;
+            pushToast({ tone: 'error', title: `写入 ${FEATURE_LABELS_ZH[key] ?? key} 失败`, detail: String((err as Error).message) });
+          }
         }
-      } catch (err) {
-        if (err instanceof RpcError && err.code === 'CANCELLED') return;
-        pushToast({ tone: 'error', title: `写入 ${FEATURE_LABELS_ZH[key] ?? key} 失败`, detail: String((err as Error).message) });
       } finally {
+        inFlightKeys.current.delete(key);
+        if (!debounceTimers.current.has(key) && !pendingWrites.current.has(key)) {
+          optimisticValues.current.delete(key);
+        }
         setBusyKeys((prev) => {
           const next = new Set(prev);
           next.delete(key);
           return next;
         });
+        if (lastRes) {
+          setFeatures(mergeIncomingFeatures(lastRes.features));
+        }
       }
     },
-    [bridge, pushToast]
+    [bridge, mergeIncomingFeatures, pushToast]
   );
 
   const setFeature = useCallback(
     (key: FeatureKey, value: number | boolean, opts?: { debounceMs?: number }) => {
+      optimisticValues.current.set(key, value);
       setFeatures((prev) => (prev ? applyOptimisticFeature(prev, key, value) : prev));
       const existing = debounceTimers.current.get(key);
       if (existing) window.clearTimeout(existing);
 
       const delay = opts?.debounceMs ?? 0;
       if (delay <= 0) {
-        void commitFeatureWrite(key, value);
+        debounceTimers.current.delete(key);
+        pendingWrites.current.set(key, value);
+        void drainFeatureKey(key);
       } else {
         const t = window.setTimeout(() => {
           debounceTimers.current.delete(key);
-          void commitFeatureWrite(key, value);
+          pendingWrites.current.set(key, value);
+          void drainFeatureKey(key);
         }, delay);
         debounceTimers.current.set(key, t);
       }
     },
-    [commitFeatureWrite]
+    [drainFeatureKey]
   );
 
   const setColorVibrance = useCallback(
@@ -371,42 +460,42 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       try {
         const res = await bridge.invoke<{ features: MonitorFeatures }>('monitor.setColorVibrance', { level });
-        setFeatures(res.features);
+        setFeatures(mergeIncomingFeatures(res.features));
       } catch (err) {
         if (err instanceof RpcError && err.code === 'CANCELLED') return;
         pushToast({ tone: 'error', title: '调整色彩鲜艳度失败', detail: String((err as Error).message) });
       }
     },
-    [bridge, pushToast]
+    [bridge, mergeIncomingFeatures, pushToast]
   );
 
   const resetSixAxis = useCallback(
     async (target: 'hue' | 'saturation' | 'both') => {
       const res = await bridge.invoke<{ features: MonitorFeatures }>('monitor.resetSixAxis', { target });
-      setFeatures(res.features);
+      setFeatures(mergeIncomingFeatures(res.features));
       pushToast({ tone: 'success', title: '六轴色彩已重置' });
     },
-    [bridge, pushToast]
+    [bridge, mergeIncomingFeatures, pushToast]
   );
 
   const resetCurrentMode = useCallback(async () => {
     const res = await bridge.invoke<{ features: MonitorFeatures }>('monitor.resetCurrentMode');
-    setFeatures(res.features);
+    setFeatures(mergeIncomingFeatures(res.features));
     pushToast({ tone: 'success', title: '当前模式参数已复位并重新同步' });
-  }, [bridge, pushToast]);
+  }, [bridge, mergeIncomingFeatures, pushToast]);
 
   const factoryReset = useCallback(async () => {
     const res = await bridge.invoke<{ features: MonitorFeatures }>('monitor.factoryReset', { confirmed: true });
-    setFeatures(res.features);
+    setFeatures(mergeIncomingFeatures(res.features));
     pushToast({ tone: 'warn', title: '显示器已恢复出厂设置并完成回读' });
-  }, [bridge, pushToast]);
+  }, [bridge, mergeIncomingFeatures, pushToast]);
 
   const applyProfile = useCallback(
     async (id: string) => {
       setApplyingProfileId(id);
       try {
-        const res = await bridge.invoke<ApplyProfileResult>('profiles.apply', { id, showHud: true });
-        setFeatures(res.features);
+        const res = await bridge.invoke<ApplyProfileResult>('profiles.apply', { id, showHud: false });
+        setFeatures(mergeIncomingFeatures(res.features));
         setActiveProfileId(res.appliedId);
         const prof = profiles.find((p) => p.id === id);
         if (res.mismatches?.length) {
@@ -426,7 +515,7 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setApplyingProfileId(null);
       }
     },
-    [bridge, profiles, pushToast]
+    [bridge, mergeIncomingFeatures, profiles, pushToast]
   );
 
   const applySlot = useCallback(
@@ -452,12 +541,29 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const captureCurrentProfile = useCallback(
-    async (params: { name: string; gameTag?: string; slot?: ProfileSlot; overwriteProfileId?: string }) => {
+    async (params: {
+      name: string;
+      gameTag?: string;
+      slot?: ProfileSlot;
+      overwriteProfileId?: string;
+      includeDisplayMode?: boolean;
+      includeAspectAndVrr?: boolean;
+    }) => {
       const res = await bridge.invoke<{ profiles: DisplayProfile[]; saved: DisplayProfile }>('profiles.captureCurrent', params);
       setProfiles(res.profiles);
       setActiveProfileId(res.saved.id);
       pushToast({ tone: 'success', title: `已抓取当前硬件状态为「${res.saved.name}」` });
       return res.saved;
+    },
+    [bridge, pushToast]
+  );
+
+  const resetBuiltInProfile = useCallback(
+    async (id: string) => {
+      const res = await bridge.invoke<{ profiles: DisplayProfile[]; restored: DisplayProfile }>('profiles.resetBuiltIn', { id });
+      setProfiles(res.profiles);
+      pushToast({ tone: 'success', title: `「${res.restored.name}」已恢复官方默认参数` });
+      return res.restored;
     },
     [bridge, pushToast]
   );
@@ -487,41 +593,49 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
         settings,
         label,
       });
-      setFeatures(res.features);
+      setFeatures(mergeIncomingFeatures(res.features));
       setPreview({ active: true, label, profileDraft });
       pushToast({ tone: 'info', title: `实时预览：${label}`, detail: '点击顶部横幅可一键保留、保存或还原原设置' });
     },
-    [bridge, pushToast]
+    [bridge, mergeIncomingFeatures, pushToast]
   );
 
   const commitPreview = useCallback(async () => {
-    const res = await bridge.invoke<{ previewActive: boolean; features: MonitorFeatures }>('profiles.previewCommit');
-    setFeatures(res.features);
-    setPreview({ active: false, label: '' });
-    pushToast({ tone: 'success', title: '已保留当前预览画面' });
-  }, [bridge, pushToast]);
+    try {
+      const res = await bridge.invoke<{ previewActive: boolean; features: MonitorFeatures }>('profiles.previewCommit');
+      setFeatures(mergeIncomingFeatures(res.features));
+      setPreview({ active: false, label: '' });
+      pushToast({ tone: 'success', title: '已保留当前预览画面' });
+    } catch (err) {
+      pushToast({ tone: 'error', title: '提交预览失败', detail: String((err as Error).message) });
+    }
+  }, [bridge, mergeIncomingFeatures, pushToast]);
 
   const discardPreview = useCallback(async () => {
-    const res = await bridge.invoke<{ previewActive: boolean; features: MonitorFeatures }>('profiles.previewDiscard');
-    setFeatures(res.features);
-    setPreview({ active: false, label: '' });
-    pushToast({ tone: 'info', title: '已退出预览状态' });
-  }, [bridge, pushToast]);
+    try {
+      const res = await bridge.invoke<{ previewActive: boolean; features: MonitorFeatures }>('profiles.previewDiscard');
+      setFeatures(mergeIncomingFeatures(res.features));
+      setPreview({ active: false, label: '' });
+      pushToast({ tone: 'info', title: '已退出预览状态' });
+    } catch (err) {
+      pushToast({ tone: 'error', title: '退出预览失败', detail: String((err as Error).message) });
+    }
+  }, [bridge, mergeIncomingFeatures, pushToast]);
 
   const revertPreview = useCallback(async () => {
     try {
       const res = await bridge.invoke<{ previewActive: boolean; features: MonitorFeatures }>('profiles.previewRevert');
-      setFeatures(res.features);
+      setFeatures(mergeIncomingFeatures(res.features));
       setPreview({ active: false, label: '' });
       pushToast({ tone: 'info', title: '已撤销预览并还原原始显示器设置' });
     } catch (err) {
       pushToast({
         tone: 'warn',
         title: '部分硬件项未能还原',
-        detail: `${String((err as Error).message)}（可点击“保留当前画面”结束预览）`,
+        detail: `${String((err as Error).message)}（可点击“保留当前”结束预览）`,
       });
     }
-  }, [bridge, pushToast]);
+  }, [bridge, mergeIncomingFeatures, pushToast]);
 
   const exportProfileCode = useCallback(
     (id: string) => bridge.invoke<{ shareCode: string; json: string; filename: string }>('profiles.exportCode', { id }),
@@ -602,18 +716,35 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (command === 'toggle_topmost' && preferences) {
         setPreferences({ ...preferences, alwaysOnTop: !preferences.alwaysOnTop });
       }
-      await bridge.invoke('window.control', { command });
+      try {
+        await bridge.invoke('window.control', { command });
+      } catch (err) {
+        pushToast({ tone: 'error', title: '窗口操作失败', detail: String((err as Error).message) });
+      }
     },
-    [bridge, preferences]
+    [bridge, preferences, pushToast]
   );
 
   const testHud = useCallback(
-    async (title = 'GAMER 1 · CS2 战术高可见度', subtitle = 'Black eQualizer 70 · DAC ON · 400Hz') => {
+    async (title = 'GAMER 1 · CS2 战术高可见度', subtitle = 'Black eQualizer 70 · MPRT OFF · 400Hz') => {
       await bridge.invoke('hud.test', { title, subtitle });
       pushToast({ tone: 'info', title: `悬浮 HUD 预览：${title}`, detail: subtitle });
     },
     [bridge, pushToast]
   );
+
+  const getAppLogs = useCallback(
+    () => bridge.invoke<{ lines: string[]; logPath: string }>('diagnostics.getAppLogs'),
+    [bridge]
+  );
+
+  const openLogFolder = useCallback(async () => {
+    try {
+      await bridge.invoke('diagnostics.openLogFolder');
+    } catch (err) {
+      pushToast({ tone: 'error', title: '打开日志目录失败', detail: String((err as Error).message) });
+    }
+  }, [bridge, pushToast]);
 
   const value: MonitorContextValue = {
     loading,
@@ -626,6 +757,7 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setImportModalOpen,
     captureModalOpen,
     setCaptureModalOpen,
+    isMaximized,
     monitor,
     features,
     telemetry,
@@ -644,6 +776,7 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast,
     dismissToast,
     syncAll,
+    readCapabilities,
     setFeature,
     setColorVibrance,
     resetSixAxis,
@@ -653,6 +786,7 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
     applySlot,
     saveProfile,
     captureCurrentProfile,
+    resetBuiltInProfile,
     deleteProfile,
     assignProfileSlot,
     startPreview,
@@ -668,6 +802,8 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
     updatePreferences,
     windowControl,
     testHud,
+    getAppLogs,
+    openLogFolder,
     simulateExternalOsd: bridge.simulateExternalOsdChange,
   };
 

@@ -3,19 +3,34 @@ using KtcZowiePanel.Core.Engine;
 using KtcZowiePanel.Core.Models;
 using KtcZowiePanel.Core.Protocol;
 
-if (args.Length == 0 || args[0] is not ("probe" or "sync" or "watch") ||
-    (args[0] != "watch" && args.Length != 1) || args.Length > 2)
+bool forceRun = args.Contains("--force", StringComparer.OrdinalIgnoreCase);
+string[] posArgs = args.Where(a => !string.Equals(a, "--force", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+if (posArgs.Length == 0 || posArgs[0] is not ("probe" or "sync" or "watch") ||
+    (posArgs[0] != "watch" && posArgs.Length != 1) || posArgs.Length > 2)
     return Usage();
 int seconds = 0;
-if (args.Length == 2 && (!int.TryParse(args[1], out seconds) || seconds is <= 0 or > 4294967))
+if (posArgs.Length == 2 && (!int.TryParse(posArgs[1], out seconds) || seconds is <= 0 or > 4294967))
     return Usage();
+
+if (!forceRun && OperatingSystem.IsWindows() && Mutex.TryOpenExisting(@"Local\KtcZDeck_SingleInstance", out var runningApp))
+{
+    runningApp.Dispose();
+    Console.Error.WriteLine("检测到 Z-Deck 桌面端正在运行。为避免 DDC/CI 总线并发冲突，请先从托盘退出 Z-Deck，或附加 --force 强制执行。");
+    return 3;
+}
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 await using var controller = MonitorController.CreateDefault();
+if (posArgs[0] == "sync")
+{
+    controller.AutoReadCapabilities = false;
+    controller.IncludeRedundantTelemetryInSync = false;
+}
 try
 {
-    if (args[0] == "watch")
+    if (posArgs[0] == "watch")
     {
         controller.StateChanged += (_, change) =>
         {
@@ -33,7 +48,7 @@ try
     else
     {
         var (monitor, features, telemetry) = await controller.SyncAllAsync(ct: stop.Token);
-        if (args[0] == "sync") Print(new { monitor, features, telemetry });
+        if (posArgs[0] == "sync") Print(new { monitor, features, telemetry });
         else
         {
             var reads = controller.GetRecentLogs(300).Where(e => e.Op == "GET")
@@ -58,6 +73,6 @@ return 0;
 static void Print<T>(T value) => Console.WriteLine(JsonSerializer.Serialize(value, IpcJson.Options));
 static int Usage()
 {
-    Console.Error.WriteLine("KtcZowiePanel.Cli probe | sync | watch [seconds]");
+    Console.Error.WriteLine("KtcZDeckCli probe | sync | watch [seconds] [--force]");
     return 1;
 }

@@ -20,6 +20,7 @@ internal sealed class HudOverlayForm : Form
     private string title = "", subtitle = "";
     private double? progress;
     private int lifetime, fade;
+    private bool shown;
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams
     {
@@ -43,7 +44,13 @@ internal sealed class HudOverlayForm : Form
         timer.Tick += (_, _) =>
         {
             long left = lifetime - elapsed.ElapsedMilliseconds;
-            if (left <= 0) { timer.Stop(); Hide(); return; }
+            if (left <= 0)
+            {
+                timer.Stop();
+                if (shown && IsHandleCreated) ShowWindow(Handle, 0); // SW_HIDE without touching foreground focus
+                shown = false;
+                return;
+            }
             timer.Interval = 20;
             Opacity = 0.95 * Math.Clamp(left / (double)fade, 0, 1);
         };
@@ -67,7 +74,7 @@ internal sealed class HudOverlayForm : Form
         var screen = Screen.FromHandle(AutoGameModeService.GetForegroundWindow());
         var area = screen.WorkingArea;
         // Move the hidden HWND to its target monitor before measuring its per-monitor DPI.
-        if (!Visible || Screen.FromHandle(Handle).DeviceName != screen.DeviceName) Location = area.Location;
+        if (!shown || Screen.FromHandle(Handle).DeviceName != screen.DeviceName) Location = area.Location;
         _ = Handle;
         int ScalePx(int px) => (int)Math.Round(px * DeviceDpi / 96.0);
         var size = new Size(ScalePx(336), ScalePx(80));
@@ -76,8 +83,9 @@ internal sealed class HudOverlayForm : Form
         int y = preferences.HudToastPosition == "bottom-right" ? area.Bottom - size.Height - margin : area.Top + margin;
         Bounds = new Rectangle(new Point(x, y), size);
         Opacity = 0.95;
-        if (!Visible) Show();
-        SetWindowPos(Handle, new IntPtr(-1), x, y, size.Width, size.Height, 0x0010 | 0x0040); // NOACTIVATE | SHOWWINDOW
+        // Never call Form.Show() on a topmost HUD overlay — Win32 SW_SHOWNA + SWP_NOACTIVATE prevents any focus steal from Z-Deck or games.
+        SetWindowPos(Handle, new IntPtr(-1), x, y, size.Width, size.Height, 0x0010 | 0x0040); // SWP_NOACTIVATE | SWP_SHOWWINDOW
+        if (!shown) { ShowWindow(Handle, 8); shown = true; } // SW_SHOWNA
         Invalidate();
         lifetime = Math.Max(1, preferences.HudToastDurationMs);
         fade = Math.Min(220, Math.Max(1, lifetime / 3));
@@ -150,4 +158,5 @@ internal sealed class HudOverlayForm : Form
 
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, uint flags);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(nint hwnd, int nCmdShow);
 }

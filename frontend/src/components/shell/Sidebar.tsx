@@ -43,7 +43,7 @@ function DeviceCard() {
     <div className="zd-device-meta" title={monitor?.usageHours != null ? '累计通电小时 (VCP 0xC0)' : undefined}>{meta || '等待硬件信息'}</div>
     <dl className="zd-kv">
       <dt>暗部平衡</dt><dd>{features?.blackEqualizer ?? '—'}</dd>
-      <dt>DAC · MPRT</dt><dd className={features?.mprt ? 'zd-info' : 'zd-muted'}>{features ? (features.mprt ? 'ON' : 'OFF') : '—'}</dd>
+      <dt>MPRT 插黑</dt><dd className={features?.mprt ? 'zd-info' : 'zd-muted'}>{features ? (features.mprt ? 'ON' : 'OFF') : '—'}</dd>
       <dt>亮度</dt><dd>{features?.brightness ?? '—'}</dd>
       <dt>响应 OD</dt><dd className="truncate">{od?.label ?? '—'}</dd>
     </dl>
@@ -63,11 +63,11 @@ function DeviceCard() {
 
 export function Sidebar() {
   const { activeTab, setActiveTab, preferences, autoGameRules, isMock } = useMonitor();
-  const onDrag = useWindowDrag();
+  const dragProps = useWindowDrag();
   const activeRules = autoGameRules.filter(rule => rule.enabled).length;
 
   return <aside className="zd-sidebar">
-    <div className="zd-brand" onMouseDown={onDrag}>
+    <div className="zd-brand" {...dragProps}>
       <span className="zd-app-icon" aria-hidden="true">Z</span>
       <div className="min-w-0">
         <div className="zd-brand-name">Z-Deck{isMock && <span className="zd-tag orange">MOCK</span>}</div>
@@ -86,7 +86,7 @@ export function Sidebar() {
         </button>;
       })}
     </nav>
-    <div className="zd-sidebar-spacer" onMouseDown={onDrag} />
+    <div className="zd-sidebar-spacer" {...dragProps} />
     <DeviceCard />
   </aside>;
 }

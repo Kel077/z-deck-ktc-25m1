@@ -140,7 +140,7 @@ cd ..
 New-Item -ItemType Directory -Force backend\KtcZowiePanel.App\wwwroot | Out-Null
 Copy-Item -Recurse -Force frontend\dist\* backend\KtcZowiePanel.App\wwwroot\
 
-# 2. Run the automated backend test suite (66 tests)
+# 2. Run the automated backend test suite (73 tests)
 dotnet test backend\KtcZowiePanel.sln -c Release
 
 # 3. Publish the Windows desktop app and diagnostic CLI
@@ -166,7 +166,7 @@ Launch `dist/win-x64/KtcZDeck/KtcZDeck.exe` to start the desktop control center,
 │   └── screenshots/                # High-DPI UI screenshots for documentation
 ├── backend/
 │   ├── KtcZowiePanel.Core/         # Pure DDC/CI engine, serialized scheduler, VCP map & OSD sync
-│   ├── KtcZowiePanel.Core.Tests/   # xUnit automated test suite (66 concurrency & hardware tests)
+│   ├── KtcZowiePanel.Core.Tests/   # xUnit automated test suite (73 concurrency & hardware tests)
 │   ├── KtcZowiePanel.App/          # WinForms + WebView2 host, tray, HUD, hotkeys & Auto Game Mode
 │   └── KtcZowiePanel.Cli/          # Command-line monitor probe & VCP diagnostic CLI
 ├── frontend/                       # React 18 + TypeScript + Vite light macOS frosted glass UI

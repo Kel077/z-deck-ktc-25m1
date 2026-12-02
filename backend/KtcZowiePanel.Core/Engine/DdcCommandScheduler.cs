@@ -52,6 +52,7 @@ public sealed class DdcCommandScheduler : IAsyncDisposable
     private readonly DdcTimings _timings;
     private bool _closing;
     private long _lastTransferEnd;
+    private bool _lastTransferWasWrite;
 
     public DdcCommandScheduler() : this(new DdcTimings()) { }
 
@@ -115,23 +116,32 @@ public sealed class DdcCommandScheduler : IAsyncDisposable
         }
     }
 
-    internal T Transfer<T>(Func<T> action, CancellationToken ct, Action<T, double, Exception?>? report = null, int maxAttempts = 3)
+    internal T Transfer<T>(Func<T> action, CancellationToken ct, Action<T, double, Exception?>? report = null,
+        int maxAttempts = 3, bool isRead = false, Action<Exception>? onRetryableFailure = null)
     {
         int limit = Math.Max(1, maxAttempts);
         for (int attempt = 0; ; attempt++)
         {
-            WaitSince(_lastTransferEnd, attempt == 0 ? _timings.GapMs : Math.Max(_timings.GapMs, _timings.RetryMs), ct);
+            // Back-to-back reads already take ~63ms inside dxva2; keep a light 15ms floor between reads
+            // while preserving the full GapMs (60ms) before/after any write or retry.
+            int gap = attempt == 0
+                ? (isRead && !_lastTransferWasWrite ? Math.Min(_timings.GapMs, 15) : _timings.GapMs)
+                : Math.Max(_timings.GapMs, _timings.RetryMs);
+            WaitSince(_lastTransferEnd, gap, ct);
             long start = Stopwatch.GetTimestamp();
             T result;
             try { result = action(); }
             catch (Exception ex) when (IsBusFailure(ex))
             {
                 _lastTransferEnd = Stopwatch.GetTimestamp();
+                _lastTransferWasWrite = !isRead;
                 report?.Invoke(default!, Stopwatch.GetElapsedTime(start, _lastTransferEnd).TotalMilliseconds, ex);
                 if (attempt + 1 >= limit) throw;
+                onRetryableFailure?.Invoke(ex);
                 continue;
             }
             _lastTransferEnd = Stopwatch.GetTimestamp();
+            _lastTransferWasWrite = !isRead;
             report?.Invoke(result, Stopwatch.GetElapsedTime(start, _lastTransferEnd).TotalMilliseconds, null);
             return result;
         }

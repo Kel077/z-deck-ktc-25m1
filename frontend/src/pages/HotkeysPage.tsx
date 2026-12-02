@@ -10,7 +10,7 @@ import { PageHeading, usePanelAction } from '../components/widgets/PanelUI';
 const actions: Record<HotkeyAction, string> = {
   apply_gamer1: '应用 GAMER 1', apply_gamer2: '应用 GAMER 2', apply_gamer3: '应用 GAMER 3',
   cycle_gamer_slots: '循环切换槽位', brightness_up: '调高亮度', brightness_down: '调低亮度',
-  black_eq_up: '增加暗部平衡', black_eq_down: '降低暗部平衡', toggle_mprt: '切换 DAC / MPRT',
+  black_eq_up: '增加暗部平衡', black_eq_down: '降低暗部平衡', toggle_mprt: '切换 MPRT (低亮插黑)',
   toggle_window: '显示 / 隐藏主窗口', sync_now: '立即同步 OSD',
 };
 const actionKeys = Object.keys(actions) as HotkeyAction[];

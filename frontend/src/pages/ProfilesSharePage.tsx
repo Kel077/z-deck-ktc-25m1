@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Check, Copy, Download, Eye, FileDown, Link2Off, Play, Share2, Trash2 } from 'lucide-react';
+import { Camera, Check, Copy, Download, Eye, FileDown, Link2Off, Pencil, Play, RotateCcw, Share2, Trash2 } from 'lucide-react';
 import { useMonitor } from '../store/MonitorContext';
 import type { DisplayProfile, ProfileSlot } from '../types/ipc';
 import { Card } from '../components/controls/Card';
@@ -53,12 +53,84 @@ function ExportPanel({ profile }: { profile: DisplayProfile }) {
   </Card>;
 }
 
+function EditProfileMetaDialog({ profile, onClose }: { profile: DisplayProfile; onClose: () => void }) {
+  const { saveProfile, features } = useMonitor();
+  const [name, setName] = useState(profile.name);
+  const [gameTag, setGameTag] = useState(profile.gameTag ?? '');
+  const [description, setDescription] = useState(profile.description ?? '');
+  const [includeMode, setIncludeMode] = useState(profile.settings.displayMode !== undefined);
+  const [includeAspectVrr, setIncludeAspectVrr] = useState(
+    profile.settings.aspectRatio !== undefined || profile.settings.adaptiveSync !== undefined
+  );
+  const { busy, run, error } = usePanelAction();
+
+  return <PanelDialog title="编辑配置信息" english="Edit Profile Details" onClose={onClose} busy={busy} error={error}>
+    <form onSubmit={e => {
+      e.preventDefault();
+      if (!name.trim()) return;
+      void run('更新配置信息', async () => {
+        const nextSettings = { ...profile.settings };
+        if (includeMode) {
+          if (nextSettings.displayMode === undefined) {
+            nextSettings.displayMode = profile.slot ? Number(profile.slot.slice(-1)) : (features?.displayMode ?? 1);
+          }
+        } else {
+          delete nextSettings.displayMode;
+        }
+        if (includeAspectVrr) {
+          if (nextSettings.aspectRatio === undefined && features) nextSettings.aspectRatio = features.aspectRatio;
+          if (nextSettings.adaptiveSync === undefined && features) nextSettings.adaptiveSync = features.adaptiveSync;
+        } else {
+          delete nextSettings.aspectRatio;
+          delete nextSettings.adaptiveSync;
+        }
+        await saveProfile({
+          ...profile,
+          name: name.trim(),
+          gameTag: gameTag.trim() || undefined,
+          description: description.trim() || undefined,
+          settings: nextSettings,
+        });
+        onClose();
+      });
+    }}>
+      <div className="zd-dialog-body zd-form">
+        <label className="zd-field">配置名称
+          <input className="zd-input" autoFocus required value={name} onChange={e => setName(e.target.value)} />
+        </label>
+        <label className="zd-field">游戏标签（可选）
+          <input className="zd-input" value={gameTag} placeholder="CS2 / VALORANT / Desktop" onChange={e => setGameTag(e.target.value)} />
+        </label>
+        <label className="zd-field">配置说明（可选）
+          <textarea className="zd-input" rows={3} value={description} placeholder="记录调校特点、适用地图或亮度建议" onChange={e => setDescription(e.target.value)} />
+        </label>
+        <div className="zd-capture-opts">
+          <label className="zd-check">
+            <input type="checkbox" checked={includeMode} onChange={e => setIncludeMode(e.target.checked)} />
+            <span>应用时切换硬件情景模式 (<code className="zd-vcp">0xDC</code>){!profile.slot && ' · 桌面配置建议关闭'}</span>
+          </label>
+          <label className="zd-check">
+            <input type="checkbox" checked={includeAspectVrr} onChange={e => setIncludeAspectVrr(e.target.checked)} />
+            <span>应用时同步画面比例与 Adaptive-Sync (VRR)</span>
+          </label>
+        </div>
+      </div>
+      <footer className="zd-dialog-foot">
+        <button type="button" className="zd-btn" disabled={busy} onClick={onClose}>取消</button>
+        <button className="zd-btn zd-primary" disabled={busy || !name.trim()}>保存修改</button>
+      </footer>
+    </form>
+  </PanelDialog>;
+}
+
 export function ProfilesSharePage() {
   const { profiles, activeProfileId, applyProfile, applySlot, assignProfileSlot, startPreview, deleteProfile,
-    setCaptureModalOpen, setImportModalOpen, monitor } = useMonitor();
+    resetBuiltInProfile, setCaptureModalOpen, setImportModalOpen, monitor } = useMonitor();
   const [selectedId, setSelectedId] = useState(activeProfileId);
   const [capture, setCapture] = useState<{ slot: ProfileSlot; profile?: DisplayProfile } | null>(null);
+  const [editing, setEditing] = useState<DisplayProfile | null>(null);
   const [deleting, setDeleting] = useState<DisplayProfile | null>(null);
+  const [restoring, setRestoring] = useState<DisplayProfile | null>(null);
   const { busy, run } = usePanelAction();
   const exportArea = useRef<HTMLDivElement>(null);
   const selected = profiles.find(p => p.id === selectedId) ?? profiles[0];
@@ -106,16 +178,21 @@ export function ProfilesSharePage() {
             <div className="zd-actions shrink-0" style={{ gap: 4 }}>
               {profile.slot && <span className="zd-tag blue">{slotName(profile.slot)}</span>}
               {profile.isBuiltIn && <span className="zd-tag subtle">内置</span>}
+              {profile.isBuiltIn && profile.userModified && <span className="zd-tag orange">已微调</span>}
             </div></div>
           {profile.description && <p className="zd-note">{profile.description}</p>}
           <div className="zd-actions" style={{ gap: 6 }}>
             <button type="button" className="zd-btn zd-small" disabled={busy || offline} onClick={() => { setSelectedId(profile.id); void run('应用配置', () => applyProfile(profile.id)); }}><Play />应用</button>
             <button type="button" className="zd-btn zd-small" disabled={busy || offline} onClick={() => {
               setSelectedId(profile.id); void run('实时预览', () => startPreview(profile.settings, profile.name, profile));
-            }}><Eye />实时预览</button>
+            }}><Eye />预览</button>
             <div className="zd-list-slot"><SlotSelect value={profile.slot} label={profile.name + ' 绑定槽位'} disabled={busy}
               onChange={slot => void run('绑定槽位', () => assignProfileSlot(profile.id, slot))} /></div>
-            <button type="button" className="zd-btn zd-small zd-icon ml-auto" aria-label={'导出 ' + profile.name} title="导出分享码" onClick={() => showExport(profile.id)}><Share2 /></button>
+            <button type="button" className="zd-btn zd-small zd-icon ml-auto" aria-label={'编辑 ' + profile.name} title="编辑名称与说明"
+              onClick={() => setEditing(profile)}><Pencil /></button>
+            <button type="button" className="zd-btn zd-small zd-icon" aria-label={'导出 ' + profile.name} title="导出分享码" onClick={() => showExport(profile.id)}><Share2 /></button>
+            {profile.isBuiltIn && profile.userModified && <button type="button" className="zd-btn zd-small zd-icon" aria-label={'恢复默认 ' + profile.name} title="恢复内置默认参数"
+              onClick={() => setRestoring(profile)}><RotateCcw /></button>}
             {!profile.isBuiltIn && <button type="button" className="zd-btn zd-small zd-icon zd-danger" aria-label={'删除 ' + profile.name} title="删除配置"
               onClick={() => setDeleting(profile)}><Trash2 /></button>}
           </div>
@@ -123,13 +200,27 @@ export function ProfilesSharePage() {
       </Card>
       {selected && <div className="zd-stack">
         <Card title="参数对比" caption="Parameter Diff">
-          <div className="zd-pad"><span className="zd-eyebrow">目标配置</span><div className="zd-hero-name">{selected.name}</div></div>
+          <div className="zd-pad">
+            <div className="zd-between">
+              <span className="zd-eyebrow">目标配置</span>
+              <span className="zd-tag subtle">{selected.settings.displayMode !== undefined ? `切至模式 #${selected.settings.displayMode}` : '不切硬件模式'}</span>
+            </div>
+            <div className="zd-hero-name">{selected.name}</div>
+          </div>
           <ProfileDiff settings={selected.settings} />
         </Card>
         <div ref={exportArea}><ExportPanel key={selected.id} profile={selected} /></div>
       </div>}
     </div>
     {capture && <CaptureProfileDialog initialSlot={capture.slot} overwrite={capture.profile} onClose={() => setCapture(null)} />}
+    {editing && <EditProfileMetaDialog profile={editing} onClose={() => setEditing(null)} />}
+    {restoring && <PanelDialog title="恢复官方默认参数" english="Reset Built-in Preset" onClose={() => setRestoring(null)} busy={busy}>
+      <p className="zd-dialog-body zd-note">确认将「{restoring.name}」的参数与说明恢复为 Z-Deck 官方默认值？（保留当前绑定的槽位）</p>
+      <footer className="zd-dialog-foot"><button type="button" className="zd-btn" disabled={busy} onClick={() => setRestoring(null)}>取消</button>
+        <button type="button" className="zd-btn zd-primary" disabled={busy} onClick={() => void run('恢复默认', async () => {
+          await resetBuiltInProfile(restoring.id); setRestoring(null);
+        })}>确认恢复</button></footer>
+    </PanelDialog>}
     {deleting && <PanelDialog title="删除配置" english="Profile Library" onClose={() => setDeleting(null)} busy={busy}>
       <p className="zd-dialog-body zd-note">确认从配置库删除「{deleting.name}」？此操作无法撤销。</p>
       <footer className="zd-dialog-foot"><button type="button" className="zd-btn" disabled={busy} onClick={() => setDeleting(null)}>取消</button>

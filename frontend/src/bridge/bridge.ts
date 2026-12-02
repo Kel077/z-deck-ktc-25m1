@@ -564,6 +564,9 @@ class MockHardwareBridge implements HardwareBridge {
         } as TResult;
       }
 
+      case 'monitor.readCapabilities':
+        return { monitor: { ...this.monitor }, capabilitiesRaw: this.monitor.capabilitiesRaw } as TResult;
+
       case 'monitor.setFeature': {
         const key = p.key as FeatureKey;
         const val = p.value as number | boolean;
@@ -686,8 +689,10 @@ class MockHardwareBridge implements HardwareBridge {
       case 'profiles.captureCurrent': {
         const now = new Date().toISOString();
         const slot = (p.slot as ProfileSlot) ?? null;
+        const keepMode = typeof p.includeDisplayMode === 'boolean' ? p.includeDisplayMode : slot !== null;
+        const keepAspectVrr = typeof p.includeAspectAndVrr === 'boolean' ? p.includeAspectAndVrr : slot !== null;
         const snapshot: ProfileSnapshot = {
-          displayMode: this.features.displayMode,
+          ...(keepMode ? { displayMode: this.features.displayMode } : {}),
           brightness: this.features.brightness,
           contrast: this.features.contrast,
           blackEqualizer: this.features.blackEqualizer,
@@ -703,8 +708,7 @@ class MockHardwareBridge implements HardwareBridge {
           colorSpace: this.features.colorSpace,
           blueLightFilter: this.features.blueLightFilter,
           dcr: this.features.dcr,
-          adaptiveSync: this.features.adaptiveSync,
-          aspectRatio: this.features.aspectRatio,
+          ...(keepAspectVrr ? { adaptiveSync: this.features.adaptiveSync, aspectRatio: this.features.aspectRatio } : {}),
           sixAxisHue: { ...this.features.sixAxisHue },
           sixAxisSaturation: { ...this.features.sixAxisSaturation },
         };
@@ -745,6 +749,14 @@ class MockHardwareBridge implements HardwareBridge {
         }
         this.activeProfileId = saved.id;
         return { profiles: structuredClone(this.profiles), saved } as TResult;
+      }
+
+      case 'profiles.resetBuiltIn': {
+        const prof = this.profiles.find((x) => x.id === p.id);
+        if (!prof) throw new Error('Profile not found');
+        const restored = { ...prof, userModified: false, updatedAt: new Date().toISOString() };
+        this.profiles = this.profiles.map((x) => (x.id === prof.id ? restored : x));
+        return { profiles: structuredClone(this.profiles), restored } as TResult;
       }
 
       case 'profiles.delete': {
@@ -957,6 +969,18 @@ class MockHardwareBridge implements HardwareBridge {
 
       case 'hud.test':
         return { ok: true } as TResult;
+
+      case 'diagnostics.getAppLogs':
+        return {
+          lines: [
+            `${new Date().toISOString()} [INFO] [App] Mock mode active`,
+            `${new Date().toISOString()} [INFO] [AutoGame] Seeded desktop context`,
+          ],
+          logPath: '%LOCALAPPDATA%\\KtcZDeck\\logs\\zdeck.log',
+        } as TResult;
+
+      case 'diagnostics.openLogFolder':
+        return { ok: true, path: '%LOCALAPPDATA%\\KtcZDeck\\logs' } as TResult;
 
       default:
         throw new Error(`Unknown mock RPC method: ${method}`);

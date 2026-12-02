@@ -14,6 +14,7 @@ internal sealed class ProfileStore
     public AutoGameRule[] Rules { get; private set; }
     public HotkeyBinding[] Hotkeys { get; private set; }
     public AppPreferences Preferences { get; private set; }
+    public Dictionary<string, string> CapabilitiesCache { get; private set; }
 
     public ProfileStore(string directory)
     {
@@ -53,6 +54,17 @@ internal sealed class ProfileStore
             new("rule-val", "VALORANT-Win64-Shipping.exe", null, "VALORANT", "builtin-val", true)
         ]);
         Hotkeys = LoadOrCreate("hotkeys.json", GlobalHotkeyService.DefaultBindings);
+        CapabilitiesCache = LoadOrCreate("capabilities.json", () => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+    }
+
+    public void SaveCachedCapabilities(string monitorId, string capabilitiesRaw)
+    {
+        if (string.IsNullOrWhiteSpace(monitorId) || string.IsNullOrWhiteSpace(capabilitiesRaw)) return;
+        var next = new Dictionary<string, string>(CapabilitiesCache, StringComparer.OrdinalIgnoreCase)
+        {
+            [monitorId] = capabilitiesRaw
+        };
+        CapabilitiesCache = Write("capabilities.json", next);
     }
 
     private ProfileLibrary SanitizeLoadedLibrary(ProfileLibrary loaded)
@@ -211,6 +223,24 @@ internal sealed class ProfileStore
 
     public DisplayProfile AssignSlot(string id, string? slot) =>
         Save(Get(id) with { Slot = slot }, activate: false, markUserModified: false);
+
+    public DisplayProfile ResetBuiltIn(string id)
+    {
+        var existing = Get(id);
+        var defaultBuiltIn = BuiltIns().FirstOrDefault(p => p.Id == id)
+            ?? throw PanelException.Invalid("该配置不是内置预设，无法恢复官方默认。");
+        var restored = defaultBuiltIn with
+        {
+            Slot = existing.Slot,
+            CreatedAt = existing.CreatedAt,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            IsBuiltIn = true,
+            UserModified = false
+        };
+        var list = Profiles.Select(p => p.Id == id ? restored : p).ToArray();
+        library = Write("profiles.json", library with { Profiles = list });
+        return restored;
+    }
 
     public void Delete(string id)
     {

@@ -60,4 +60,6 @@ internal sealed record AppPreferences
     public string? DefaultDesktopProfileId { get; init; }
     public Dictionary<string, string> DisplayModeLabels { get; init; } = [];
     public string Language { get; init; } = "zh-CN";
+    public int? WindowWidth { get; init; }
+    public int? WindowHeight { get; init; }
 }

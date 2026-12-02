@@ -34,14 +34,14 @@ public sealed class WindowsDisplayInfoProvider : IDisplayInfoProvider
             if (DisplayConfigGetDeviceInfo(ref color) == 0)
             {
                 identity.WindowsHdrEnabled = (color.Flags & 2) != 0 && (color.Flags & 4) == 0;
-                if (color.BitsPerChannel != 0) identity.BitsPerPixel = (int)color.BitsPerChannel;
+                if (identity.BitsPerPixel == 0 && color.BitsPerChannel != 0) identity.BitsPerPixel = (int)color.BitsPerChannel * 4;
             }
             // Recent Windows 11 releases distinguish HDR (ActiveColorMode == 2) from wide-gamut SDR.
             var color2 = new AdvancedColor2 { Header = Header.For<AdvancedColor2>(15, target.Adapter, target.Id) };
             if (DisplayConfigGetDeviceInfo(ref color2) == 0)
             {
                 identity.WindowsHdrEnabled = color2.ActiveColorMode == 2;
-                if (color2.BitsPerChannel != 0) identity.BitsPerPixel = (int)color2.BitsPerChannel;
+                if (identity.BitsPerPixel == 0 && color2.BitsPerChannel != 0) identity.BitsPerPixel = (int)color2.BitsPerChannel * 4;
             }
         }
         else if (!hasMode)

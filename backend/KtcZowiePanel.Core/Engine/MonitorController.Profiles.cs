@@ -78,29 +78,102 @@ public sealed partial class MonitorController
         return settings;
     }
 
+    private static bool IsBatchMaster(byte code) => code is 0xDC or 0xE1 or 0xCF or 0xF3 or 0xF1 or 0x14;
+
     private ApplySnapshotResult Apply(IReadOnlyList<Setting> plan, IReadOnlyList<Setting> requested, string source, int? expectedDisplayMode, CancellationToken ct)
     {
-        var device = Device;
+        _ = Device;
         var changes = new ChangeSet();
         var mismatches = new List<ProfileMismatch>();
         var writtenCodes = new HashSet<byte>();
+        var alreadyVerifiedEqual = new HashSet<byte>();
         bool wroteAny = false;
         bool hadCascadeMaster = false;
         long lastWriteAt = 0;
         bool ModeStillMatches(CancellationToken token)
         {
             if (!expectedDisplayMode.HasValue) return true;
+            if (wroteAny && _timings.VerifyMs > 0)
+                WaitSince(lastWriteAt, Math.Max(_timings.VerifyMs, 240), token);
             return Refresh(ByCode[0xDC], "GET", changes.Written, token, out var dcNow, maxAttempts: 1) && dcNow == expectedDisplayMode.Value;
         }
         try
         {
             if (!ModeStillMatches(ct)) throw new OperationCanceledException("物理模式已切换，中止旧槽位写入。");
+
+            // Stage 1: Master / cascade-inducing registers (0xDC, 0xE1, 0xCF, 0xF3, 0xF1, 0x14).
+            foreach (var (field, value) in plan)
+            {
+                if (!value.HasValue || !IsBatchMaster(field.Code)) continue;
+                ct.ThrowIfCancellationRequested();
+                if (value == 1 && field.Code is 0xCF or 0xE1)
+                {
+                    var opposite = ByCode[field.Code == 0xCF ? (byte)0xE1 : (byte)0xCF];
+                    if (!Refresh(opposite, "GET", changes.Written, ct, out var enabled) || enabled != 0)
+                        continue;
+                }
+                int? current;
+                if (hadCascadeMaster || !_known.Contains(field.Key) || !IsFreshCache(field.Code) || field.Code is 0xDC or 0xE1 or 0xCF)
+                {
+                    if (Refresh(field, "GET", changes.Written, ct, out current) && current == value)
+                    {
+                        alreadyVerifiedEqual.Add(field.Code);
+                        continue;
+                    }
+                }
+                else
+                {
+                    current = field.GetValue!(_features);
+                    if (current == value)
+                    {
+                        alreadyVerifiedEqual.Add(field.Code);
+                        continue;
+                    }
+                }
+                try
+                {
+                    Send(field, value.Value, () => _transport.Write(Device, field.Code, (uint)value.Value), ct);
+                    wroteAny = true;
+                    writtenCodes.Add(field.Code);
+                    lastWriteAt = _lastWrites[field.Code];
+                    Observe(field, Normalize(field, value.Value), changes.Written);
+
+                    var related = CascadeMatrix.Get(field.Code, value.Value);
+                    if (related.Count != 0)
+                    {
+                        hadCascadeMaster = true;
+                        changes.HadCascade = true;
+                    }
+                    int settleMs = field.Code == 0xDC ? _timings.CascadeMs
+                        : field.Code is 0xE1 or 0xCF ? Math.Min(_timings.CascadeMs, 280)
+                        : Math.Min(_timings.CascadeMs, 240);
+                    if (settleMs > 0) WaitSince(lastWriteAt, settleMs, _bus.Shutdown);
+                    if (field.Code is 0xE1 or 0xCF)
+                        Refresh(field, "VERIFY", changes.Written, _bus.Shutdown, out _);
+                }
+                catch (Exception ex) when (IsBusFailure(ex))
+                {
+                    _telemetry = _telemetry with { SyncState = "degraded" };
+                }
+            }
+
+            // Stage 2: Pure back-to-back pre-read pass for stale non-master registers.
+            // Grouping GETs before any non-master SET avoids MStar MCU busy ERR caused by issuing GET <180ms after SET.
+            foreach (var (field, value) in plan)
+            {
+                if (!value.HasValue || IsBatchMaster(field.Code) || field.Code == 0xBF) continue;
+                ct.ThrowIfCancellationRequested();
+                if (hadCascadeMaster || !_known.Contains(field.Key) || !IsFreshCache(field.Code))
+                    Refresh(field, "GET", changes.Written, ct, out _);
+            }
+
+            // Stage 3: Pure burst write pass for non-master registers (zero GETs interleaved).
             int writesSinceModeCheck = 0;
             foreach (var (field, value) in plan)
             {
+                if (!value.HasValue || IsBatchMaster(field.Code)) continue;
                 ct.ThrowIfCancellationRequested();
-                if (!value.HasValue) continue;
-                if (expectedDisplayMode.HasValue && writesSinceModeCheck >= 4)
+                if (expectedDisplayMode.HasValue && writesSinceModeCheck >= 8)
                 {
                     if (!ModeStillMatches(ct)) throw new OperationCanceledException("物理模式已切换，中止旧槽位写入。");
                     writesSinceModeCheck = 0;
@@ -109,59 +182,41 @@ public sealed partial class MonitorController
                 {
                     if (!_known.Contains("overdrive") || _features.Overdrive != 6)
                     {
+                        if (wroteAny && _timings.VerifyMs > 0)
+                            WaitSince(lastWriteAt, Math.Max(_timings.VerifyMs, 240), ct);
                         if (!Refresh(ByCode[0xE0], "GET", changes.Written, ct, out int? od) || od != 6)
                             continue;
                     }
                     if (_overdriveUserUnsupported) continue;
-                }
-                if (value == 1 && field.Code is 0xCF or 0xE1)
-                {
-                    var opposite = ByCode[field.Code == 0xCF ? (byte)0xE1 : (byte)0xCF];
-                    if (!Refresh(opposite, "GET", changes.Written, ct, out var enabled) || enabled != 0)
+                    if (writtenCodes.Contains(0xE0) && _timings.VerifyMs > 0)
+                        WaitSince(lastWriteAt, Math.Max(_timings.VerifyMs, 240), ct);
+                    if (Refresh(field, "GET", changes.Written, ct, out var bfCur) && bfCur == value)
+                    {
+                        alreadyVerifiedEqual.Add(field.Code);
                         continue;
+                    }
                 }
-                // Check live value after a mode/master switch, or when cache is missing/stale (>10s on real hardware).
-                int? current;
-                if (hadCascadeMaster || !_known.Contains(field.Key) || !IsFreshCache(field.Code) || field.Code is 0xDC or 0xE1 or 0xCF)
+                else if (_known.Contains(field.Key) && field.GetValue!(_features) == value)
                 {
-                    if (Refresh(field, "GET", changes.Written, ct, out current) && current == value) continue;
-                }
-                else
-                {
-                    current = field.GetValue!(_features);
-                    if (current == value) continue;
+                    alreadyVerifiedEqual.Add(field.Code);
+                    continue;
                 }
                 try
                 {
                     if (field.Code == 0xE0 && value.Value == 6) _overdriveUserUnsupported = false;
-                    Send(field, value.Value, () => _transport.Write(device, field.Code, (uint)value.Value), ct);
+                    Send(field, value.Value, () => _transport.Write(Device, field.Code, (uint)value.Value), ct);
                     wroteAny = true;
                     writesSinceModeCheck++;
                     writtenCodes.Add(field.Code);
                     lastWriteAt = _lastWrites[field.Code];
                     Observe(field, Normalize(field, value.Value), changes.Written);
 
-                    // Let firmware settle only after master registers instead of running full 25-register cascades mid-batch.
-                    var related = CascadeMatrix.Get(field.Code, value.Value);
-                    if (related.Count != 0)
-                    {
-                        hadCascadeMaster = true;
+                    if (CascadeMatrix.Get(field.Code, value.Value).Count != 0)
                         changes.HadCascade = true;
-                        int settleMs = field.Code == 0xDC ? _timings.CascadeMs
-                            : field.Code is 0xE1 or 0xCF ? Math.Min(_timings.CascadeMs, 260)
-                            : field.Code is 0x14 or 0xF1 ? Math.Min(_timings.CascadeMs, 220)
-                            : _timings.VerifyMs;
-                        if (settleMs > 0) WaitSince(lastWriteAt, settleMs, _bus.Shutdown);
-                        // For single-register safety gates (MPRT/VRR disable before opposite enable), verify immediately.
-                        if (field.Code is 0xE1 or 0xCF)
-                            Refresh(field, "VERIFY", changes.Written, _bus.Shutdown, out _);
-                    }
-                    else if (field.Code is 0x16 or 0x18 or 0x1A or 0x72 or (>= 0x59 and <= 0x5E) or (>= 0x9B and <= 0xA0))
-                    {
-                        // KTC 25M1 MStar MCU needs ~95ms between consecutive RGB/Gamma/Six-Axis LUT writes.
-                        int lutGap = Math.Min(_timings.VerifyMs, 95);
-                        if (lutGap > 0) WaitSince(lastWriteAt, lutGap, _bus.Shutdown);
-                    }
+                    // Real KTC 25M1 MStar MCU drops ~65% of back-to-back writes at 60ms gap across ALL registers.
+                    // Keep a consistent 95ms floor (~157ms cycle) during pure write bursts.
+                    int batchGap = Math.Min(_timings.VerifyMs, 95);
+                    if (batchGap > 0) WaitSince(lastWriteAt, batchGap, _bus.Shutdown);
                 }
                 catch (Exception ex) when (IsBusFailure(ex))
                 {
@@ -169,7 +224,14 @@ public sealed partial class MonitorController
                     else _telemetry = _telemetry with { SyncState = "degraded" };
                 }
             }
-            if (wroteAny) WaitSince(lastWriteAt, _timings.VerifyMs, ct);
+
+            // Stage 4: Final post-write settle + selective verify with targeted self-heal retries.
+            if (wroteAny)
+            {
+                // Real hardware needs ~280ms after the final SET so the very first VERIFY GET never hits busy ERR.
+                int tailWait = _timings.VerifyMs > 0 ? Math.Max(_timings.VerifyMs, 280) : 0;
+                if (tailWait > 0) WaitSince(lastWriteAt, tailWait, ct);
+            }
             if (!ModeStillMatches(ct)) throw new OperationCanceledException("物理模式已切换，跳过旧槽位核验。");
             CompareFinalState(ct, allowRetry: true);
         }
@@ -188,6 +250,8 @@ public sealed partial class MonitorController
 
         void CompareFinalState(CancellationToken token, bool allowRetry)
         {
+            // When no cascade master or aspect ratio changed, fields already verified equal before writing do not need a redundant GET.
+            bool skipUnwrittenEqual = allowRetry && !hadCascadeMaster && !writtenCodes.Contains(0xDB);
             // Later controls can change earlier ones; compare all fields after the last write.
             foreach (var (field, expected) in requested)
             {
@@ -197,11 +261,16 @@ public sealed partial class MonitorController
                     if (expected != null) mismatches.Add(new(field.Key, field.ToWire(expected), null));
                     continue;
                 }
+                if (skipUnwrittenEqual && !writtenCodes.Contains(field.Code) && alreadyVerifiedEqual.Contains(field.Code))
+                {
+                    _telemetry.HardwareLocks.Remove(field.Key);
+                    continue;
+                }
                 bool readable = Refresh(field, "VERIFY", changes.Written, token, out var actual);
                 // On real DDC/CI hardware (VerifyMs > 0), MStar MCU can occasionally drop one packet during a burst.
-                // Retry once before declaring a hardware lock, while strictly preserving MPRT/VRR mutual exclusion.
-                if (allowRetry && _timings.VerifyMs > 0 && expected.HasValue && (!readable || actual != expected)
-                    && writtenCodes.Contains(field.Code) && !token.IsCancellationRequested)
+                // Retry up to twice before declaring a hardware lock, while strictly preserving MPRT/VRR mutual exclusion.
+                for (int retry = 0; retry < 2 && allowRetry && _timings.VerifyMs > 0 && expected.HasValue
+                    && (!readable || actual != expected) && writtenCodes.Contains(field.Code) && !token.IsCancellationRequested; retry++)
                 {
                     bool safeToRetry = true;
                     if (expected.Value == 1 && field.Code is 0xCF or 0xE1)
@@ -209,16 +278,14 @@ public sealed partial class MonitorController
                         var opposite = ByCode[field.Code == 0xCF ? (byte)0xE1 : (byte)0xCF];
                         safeToRetry = Refresh(opposite, "GET", changes.Written, token, out var oppVal, maxAttempts: 1) && oppVal == 0;
                     }
-                    if (safeToRetry)
+                    if (!safeToRetry) break;
+                    try
                     {
-                        try
-                        {
-                            Send(field, expected.Value, () => _transport.Write(device, field.Code, (uint)expected.Value), token);
-                            WaitSince(_lastWrites[field.Code], _timings.VerifyMs, token);
-                            readable = Refresh(field, "VERIFY", changes.Written, token, out actual);
-                        }
-                        catch (Exception ex) when (IsBusFailure(ex)) { }
+                        Send(field, expected.Value, () => _transport.Write(Device, field.Code, (uint)expected.Value), token);
+                        WaitSince(_lastWrites[field.Code], Math.Max(_timings.VerifyMs, 260), token);
+                        readable = Refresh(field, "VERIFY", changes.Written, token, out actual);
                     }
+                    catch (Exception ex) when (IsBusFailure(ex)) { }
                 }
                 if (!readable && field.Access != VcpAccess.Conditional) _telemetry = _telemetry with { SyncState = "degraded" };
                 if (readable && actual == expected)

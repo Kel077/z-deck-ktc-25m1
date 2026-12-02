@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using KtcZowiePanel.Core.Engine;
 using KtcZowiePanel.Core.Protocol;
@@ -31,6 +32,7 @@ internal sealed class RpcRouter(IMonitorController monitor, ProfileStore store, 
         }
         catch (Exception ex)
         {
+            AppLogger.Warn("RPC", $"{method} failed: {ex.GetType().Name}: {ex.Message}");
             bool ddc = method.StartsWith("monitor.", StringComparison.Ordinal) ||
                 method is "profiles.captureCurrent" or "profiles.apply" or "profiles.previewStart" or "profiles.previewRevert";
             string code = ex switch
@@ -58,15 +60,26 @@ internal sealed class RpcRouter(IMonitorController monitor, ProfileStore store, 
                 return new
                 {
                     monitor = monitor.CurrentMonitor, features = monitor.CurrentFeatures, telemetry = monitor.CurrentTelemetry,
-                    store.Profiles, store.ActiveProfileId, autoGameRules = store.Rules, hotkeys = keys.Bindings,
+                    store.Profiles, store.ActiveProfileId, applyingProfileId = window.ApplyingProfileId,
+                    autoGameRules = store.Rules, hotkeys = keys.Bindings,
                     store.Preferences, recentLogs = monitor.GetRecentLogs(),
                     previewActive = hardware.PreviewActive, previewLabel = hardware.PreviewLabel,
-                    currentMatchedProcess = autoGame.CurrentMatchedProcess
+                    currentMatchedProcess = autoGame.CurrentMatchedProcess,
+                    isMaximized = window.IsWindowMaximized
                 };
             case "monitor.syncAll":
             {
                 var (identity, features, telemetry) = await hardware.Run(() => monitor.SyncAllAsync(Bool(p, "force", false), ct), exclusive: true, ct);
                 return new { monitor = identity, features, telemetry };
+            }
+            case "monitor.readCapabilities":
+            {
+                if (monitor is not MonitorController concrete)
+                    throw new PanelException("HOST_ERROR", "当前控制器不支持按需读取 Capabilities。");
+                string? raw = await hardware.Run(() => concrete.ReadCapabilitiesAsync(ct), exclusive: true, ct);
+                if (!string.IsNullOrWhiteSpace(raw) && !string.IsNullOrWhiteSpace(monitor.CurrentMonitor.Id))
+                    store.SaveCachedCapabilities(monitor.CurrentMonitor.Id, raw);
+                return new { monitor = monitor.CurrentMonitor, capabilitiesRaw = raw };
             }
             case "monitor.setFeature":
             {
@@ -76,7 +89,10 @@ internal sealed class RpcRouter(IMonitorController monitor, ProfileStore store, 
                 var node = Required(p, "value");
                 object value = node.ValueKind is JsonValueKind.True or JsonValueKind.False ? node.GetBoolean() : Integer(p, "value");
                 if (field.Code is 0xE3 or 0x60) window.ExtendDdcQuiet(4000);
-                return await hardware.Write(() => monitor.SetFeatureAsync(key, value, ct), ct: ct);
+                var result = await hardware.Write(() => monitor.SetFeatureAsync(key, value, ct), ct: ct);
+                if (key == "displayMode" && result.Accepted && !result.Superseded)
+                    window.NotifyManualDisplayModeChanged(Convert.ToInt32(result.ActualValue));
+                return result;
             }
             case "monitor.setColorVibrance":
                 return new { features = await hardware.Write(() => monitor.SetColorVibranceAsync(Integer(p, "level", 0, 20), ct), ct: ct) };
@@ -129,9 +145,16 @@ internal sealed class RpcRouter(IMonitorController monitor, ProfileStore store, 
             }
             case "profiles.captureCurrent":
             {
+                bool? includeMode = MaybeBool(p, "includeDisplayMode");
+                bool? includeAspectVrr = MaybeBool(p, "includeAspectAndVrr");
                 var saved = await hardware.CaptureAsync(Text(p, "name"), MaybeText(p, "gameTag"), p.TryGetProperty("slot", out _),
-                    MaybeText(p, "slot"), MaybeText(p, "overwriteProfileId"), ct);
+                    MaybeText(p, "slot"), MaybeText(p, "overwriteProfileId"), ct, includeMode, includeAspectVrr);
                 return new { store.Profiles, saved };
+            }
+            case "profiles.resetBuiltIn":
+            {
+                var restored = store.ResetBuiltIn(Text(p, "id"));
+                return new { store.Profiles, restored };
             }
             case "profiles.delete":
                 store.Delete(Text(p, "id"));
@@ -211,6 +234,14 @@ internal sealed class RpcRouter(IMonitorController monitor, ProfileStore store, 
             case "hud.test":
                 window.ShowHud(MaybeText(p, "title") ?? "Z-DECK · HUD", MaybeText(p, "subtitle") ?? "KTC 25M1 · 悬浮提示预览", force: true);
                 return new { ok = true };
+            case "diagnostics.getAppLogs":
+                return new { lines = AppLogger.GetRecentLines(), logPath = AppLogger.LogFilePath };
+            case "diagnostics.openLogFolder":
+            {
+                Directory.CreateDirectory(AppLogger.LogDirectory);
+                Process.Start(new ProcessStartInfo("explorer.exe", AppLogger.LogDirectory) { UseShellExecute = true });
+                return new { ok = true, path = AppLogger.LogDirectory };
+            }
             default:
                 throw new PanelException("METHOD_NOT_FOUND", $"未知 RPC 方法：{method}");
         }
@@ -227,6 +258,12 @@ internal sealed class RpcRouter(IMonitorController monitor, ProfileStore store, 
         MaybeText(p, key) is { Length: > 0 } value ? value : throw PanelException.Invalid($"{key} 缺少有效文本。");
     private static T Read<T>(JsonElement p, string key) where T : class =>
         Required(p, key).Deserialize<T>(PanelJson.Wire) ?? throw PanelException.Invalid($"{key} 不能为空。");
+    private static bool? MaybeBool(JsonElement p, string key)
+    {
+        if (!p.TryGetProperty(key, out var node) || node.ValueKind == JsonValueKind.Null) return null;
+        if (node.ValueKind is JsonValueKind.True or JsonValueKind.False) return node.GetBoolean();
+        throw PanelException.Invalid($"{key} 必须为布尔值。");
+    }
     private static bool Bool(JsonElement p, string key, bool? fallback = null)
     {
         if (!p.TryGetProperty(key, out var node) && fallback.HasValue) return fallback.Value;

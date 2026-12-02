@@ -49,11 +49,22 @@ internal static class Program
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-            Application.ThreadException += (_, e) => Trace.TraceError("WinForms ThreadException: {0}", e.Exception);
+            Application.ThreadException += (_, e) =>
+            {
+                AppLogger.Error("WinForms", "Unhandled ThreadException", e.Exception);
+                Trace.TraceError("WinForms ThreadException: {0}", e.Exception);
+            };
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+                AppLogger.Error("AppDomain", "Unhandled exception", e.ExceptionObject as Exception);
             try
             {
+                AppLogger.Info("App", $"Starting KtcZDeck args=[{string.Join(" ", args)}]");
                 var store = new ProfileStore(ProfileStore.DataFolder);
-                var controller = MonitorController.CreateDefault();
+                var controller = MonitorController.CreateInteractiveDefault();
+                controller.AutoReadCapabilities = false;
+                controller.IncludeRedundantTelemetryInSync = false;
+                foreach (var pair in store.CapabilitiesCache)
+                    controller.SeedCachedCapabilities(pair.Key, pair.Value);
                 try
                 {
                     using var form = new MainForm(controller, store);
@@ -67,9 +78,17 @@ internal static class Program
                     try { Application.Run(context); }
                     finally { listener.Unregister(null); }
                 }
-                finally { Task.Run(async () => await controller.DisposeAsync()).GetAwaiter().GetResult(); }
+                finally
+                {
+                    AppLogger.Info("App", "Shutting down KtcZDeck.");
+                    Task.Run(async () => await controller.DisposeAsync()).GetAwaiter().GetResult();
+                }
             }
-            catch (Exception ex) { MessageBox.Show(ex.Message, "KTC 25M1 · Z-DECK", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            catch (Exception ex)
+            {
+                AppLogger.Error("App", "Fatal startup/runtime error", ex);
+                MessageBox.Show(ex.Message, "KTC 25M1 · Z-DECK", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
             finally
             {
                 try { mutex.ReleaseMutex(); }

@@ -96,11 +96,11 @@ public sealed partial class MonitorController
             if (changed.Count > 0 || before != now) Publish("cascade", changed);
             return [];
         }
-        // Debounce 0xDC external changes during background/in-game slot watch with a second read 300ms later
-        // so a single transient glitch never triggers a full profile write mid-game.
-        if (slotWatchOnly && field.Code == 0xDC && _timings.VerifyMs > 0)
+        // Debounce 0xDC external changes with a second read 250ms later in both active and idle modes
+        // so a single transient glitch never triggers a full profile write.
+        if (field.Code == 0xDC && _timings.VerifyMs > 0)
         {
-            WaitSince(Stopwatch.GetTimestamp(), 300, ct);
+            WaitSince(Stopwatch.GetTimestamp(), 250, ct);
             if (!Refresh(field, "OSD_POLL", changed, ct, out var confirmed, maxAttempts: 1) || confirmed != now)
                 return [];
         }
@@ -120,6 +120,9 @@ public sealed partial class MonitorController
             LastExternalChangedKeys = changed.ToArray()
         };
         Publish("osd_external", changed);
-        return slotWatchOnly ? [] : related;
+        if (slotWatchOnly) return [];
+        if (field.Code == 0xDC && now.HasValue && ShouldSuppressModeCascade?.Invoke(now.Value) == true)
+            return [];
+        return related;
     }
 }

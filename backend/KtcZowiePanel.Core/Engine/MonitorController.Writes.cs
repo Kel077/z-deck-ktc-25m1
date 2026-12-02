@@ -49,7 +49,7 @@ public sealed partial class MonitorController
     private (int Actual, string? Reason) WriteVerified(VcpFeatureDescriptor field, int target,
         ChangeSet changes, bool publish, CancellationToken ct)
     {
-        var device = Device;
+        _ = Device;
         if (field.Code == 0xBF)
         {
             if (!Refresh(ByCode[0xE0], "GET", changes.Written, ct, out int? od) || od != 6)
@@ -59,7 +59,7 @@ public sealed partial class MonitorController
         if (field.Code is 0x16 or 0x18 or 0x1A && _known.Contains("colorTemp") && _features.ColorTemp != 5)
         {
             var ctField = ByCode[0x14];
-            Send(ctField, 5, () => _transport.Write(device, ctField.Code, 5), ct);
+            Send(ctField, 5, () => _transport.Write(Device, ctField.Code, 5), ct);
             WaitSince(_lastWrites[ctField.Code], _timings.VerifyMs, _bus.Shutdown);
             Refresh(ctField, "VERIFY", changes.Written, _bus.Shutdown, out _);
         }
@@ -72,7 +72,7 @@ public sealed partial class MonitorController
         int attempts = singleShot ? 1 : 2;
         for (int attempt = 0; attempt < attempts; attempt++)
         {
-            Send(field, target, () => _transport.Write(device, field.Code, (uint)target), transferToken, maxAttempts: singleShot ? 1 : 3);
+            Send(field, target, () => _transport.Write(Device, field.Code, (uint)target), transferToken, maxAttempts: singleShot ? 1 : 3);
             writtenAt = _lastWrites[field.Code];
             // Once SET succeeds, complete this register's readback even if its caller goes away.
             transferToken = _bus.Shutdown;
@@ -81,7 +81,7 @@ public sealed partial class MonitorController
                 int verifyWait = field.Code == 0xE3 && _timings.VerifyMs > 0 ? Math.Max(_timings.ResetMs, 1500)
                     : attempt == 0 || _timings.VerifyMs <= 0 ? _timings.VerifyMs : _timings.VerifyMs + 100;
                 WaitSince(writtenAt, verifyWait, transferToken);
-                actual = Read(device, field.Code, "VERIFY", transferToken, target, maxAttempts: singleShot ? 1 : 3).Current;
+                actual = Read(Device, field.Code, "VERIFY", transferToken, target, maxAttempts: singleShot ? 1 : 3).Current;
             }
             catch (Exception ex) when (IsBusFailure(ex) || ex is OperationCanceledException)
             {
@@ -125,7 +125,8 @@ public sealed partial class MonitorController
     private void Send(VcpFeatureDescriptor field, int value, Action write, CancellationToken ct, int maxAttempts = 3)
     {
         _bus.Transfer(() => { write(); return true; }, ct,
-            (_, ms, error) => Log(field.Code, "SET", value, null, ms, error), maxAttempts);
+            (_, ms, error) => Log(field.Code, "SET", value, null, ms, error),
+            maxAttempts, isRead: false, onRetryableFailure: ex => TryReopenHandleInPlace(ex, ct));
         _lastWrites[field.Code] = Stopwatch.GetTimestamp();
     }
 

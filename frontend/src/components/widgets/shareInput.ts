@@ -36,6 +36,10 @@ function verifySnapshot(settings: unknown) {
     count++;
   }
   if (!count) throw new Error('配置未包含可应用的画质参数。');
+  const raw = settings as Record<string, unknown>;
+  if (raw.mprt === true && raw.adaptiveSync === true) {
+    throw new Error('MPRT 与 Adaptive-Sync（VRR）在硬件上互斥，不能同时开启。');
+  }
 }
 
 // Windows exports gzip + base64url. The browser bridge also accepts the decoded portable JSON.

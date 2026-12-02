@@ -161,4 +161,19 @@ public class OsdSyncTests
         await rig.Controller.PollAsync(Ktc25M1VcpMap.ByKey["displayMode"], default, slotWatchOnly: true);
         Assert.Empty(externalEvents);
     }
+
+    [Fact]
+    public async Task SuppressesModeCascadeReadsWhenHostTakesOverSlotSync()
+    {
+        await using var rig = await Rig.Open();
+        rig.Controller.ShouldSuppressModeCascade = mode => mode is >= 1 and <= 3;
+        var events = new List<MonitorStateChangedEventArgs>();
+        rig.Controller.StateChanged += (_, e) => events.Add(e);
+        rig.Device.Set(0xDC, 3);
+        rig.Device.Calls.Clear();
+        await rig.Controller.PollAsync(Ktc25M1VcpMap.ByKey["displayMode"], default, slotWatchOnly: false);
+        Assert.Single(events);
+        Assert.Equal("osd_external", events[0].Source);
+        Assert.DoesNotContain(rig.Controller.GetRecentLogs(), l => l.Op == "CASCADE");
+    }
 }

@@ -2,16 +2,24 @@ import { ChevronDown, ChevronUp, Radio, Terminal } from 'lucide-react';
 import { useMonitor } from '../../store/MonitorContext';
 
 export function StatusBar() {
-  const { telemetry, preferences, currentMatchedProcess, logs, consoleOpen, setConsoleOpen, isMock, simulateExternalOsd } = useMonitor();
+  const { telemetry, preferences, currentMatchedProcess, logs, consoleOpen, setConsoleOpen, setActiveTab, isMock, simulateExternalOsd } = useMonitor();
   const lastLog = logs[logs.length - 1];
   const autoOn = !!preferences?.autoGameModeEnabled;
+  const syncState = telemetry?.syncState;
 
   return <footer className="zd-statusbar">
     <div className="zd-status-group">
-      <span className={'zd-dot' + (autoOn ? '' : ' idle')} />
-      <span>游戏跟随 <b>{autoOn ? currentMatchedProcess || '待命（桌面）' : '已关闭'}</b></span>
+      <button type="button" className="zd-status-btn" style={{ paddingLeft: 4 }} onClick={() => setActiveTab('autogame')} title="前往游戏跟随设置">
+        <span className={'zd-dot' + (autoOn ? '' : ' idle')} />
+        <span>游戏跟随 <b>{autoOn ? currentMatchedProcess || '待命（桌面）' : '已关闭'}</b></span>
+      </button>
       <span className="zd-status-sep" />
-      <span className="tnum">DDC 总线 <b>{Math.round(telemetry?.avgBusLatencyMs ?? 0)} ms</b> · 队列 {telemetry?.queueDepth ?? 0} · 轮询 {(telemetry?.pollingMode ?? 'active').toUpperCase()}</span>
+      <span className="tnum">
+        DDC 总线 <b>{Math.round(telemetry?.avgBusLatencyMs ?? 0)} ms</b>
+        {syncState === 'degraded' && <span className="zd-warn"> · 降级</span>}
+        {syncState === 'disconnected' && <span className="zd-bad"> · 离线</span>}
+        {' · '}队列 {telemetry?.queueDepth ?? 0} · 轮询 {(telemetry?.pollingMode ?? 'active').toUpperCase()}
+      </span>
     </div>
     <div className="zd-status-group">
       {lastLog && <span className="zd-status-last truncate" title={lastLog.note}>
