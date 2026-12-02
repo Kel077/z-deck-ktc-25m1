@@ -1,3 +1,4 @@
+import builtInProfiles from '../../../shared/built-in-profiles.json';
 import {
   AppPreferences,
   ApplyProfileResult,
@@ -8,6 +9,7 @@ import {
   DEFAULT_DISPLAY_MODE_LABELS,
   DisplayProfile,
   FeatureKey,
+  GpuLutConfig,
   HotkeyBinding,
   MonitorFeatures,
   MonitorIdentity,
@@ -108,11 +110,19 @@ class WebView2Bridge implements HardwareBridge {
 }
 
 // High-fidelity KTC 25M1 mock bridge reflecting real probed baseline values
+const neutralLut: GpuLutConfig = { enabled: false, shadowLift: 0, contrastCurve: 0, gamma: 1 };
+type MockGpu = { gpuVibrance: number; gpuLut: GpuLutConfig; desktopMhc2Srgb: boolean };
+const blackChannels = ['blackLevelRed', 'blackLevelGreen', 'blackLevelBlue'] as const;
+type BlackChannel = typeof blackChannels[number];
+
 class MockHardwareBridge implements HardwareBridge {
   readonly isMock = true;
   private listeners = new Set<EventHandler>();
   private logId = 1;
-  private previewBackup: ProfileSnapshot | null = null;
+  private gpu: MockGpu = { gpuVibrance: 50, gpuLut: neutralLut, desktopMhc2Srgb: false };
+  private ownsDvc = false;
+  private ownedBlack = new Set<BlackChannel>();
+  private previewBackup: { features: MonitorFeatures; gpu: MockGpu; ownsDvc: boolean; ownedBlack: Set<BlackChannel> } | null = null;
   private activeProfileId: string | null = 'builtin-cs2-official';
 
   private monitor: MonitorIdentity = {
@@ -192,165 +202,10 @@ class MockHardwareBridge implements HardwareBridge {
     hardwareLocks: {},
   };
 
-  private profiles: DisplayProfile[] = [
-    {
-      id: 'builtin-cs2-official',
-      name: 'Z-CS2 职业浓彩',
-      gameTag: 'CS2',
-      description:
-        '对标 NiKo / sh1ro + XL2586X FPS1 实战浓彩（对应物理玩家1）：Gamma 2.4 彻底撕掉 TN 灰雾 + 对比度 58 + 亮度 90 + 暗部 55 + 锐度 8，六轴高饱和 (R92/B95/Y78) 浓烈不发灰，兼容 OSD DAC 80–100。',
-      author: 'Z-DECK',
-      slot: 'gamer1',
-      isBuiltIn: true,
-      createdAt: '2026-12-02T00:00:00Z',
-      updatedAt: '2026-12-02T00:00:00Z',
-      settings: {
-        displayMode: 1,
-        colorSpace: 0,
-        brightness: 90,
-        contrast: 58,
-        blackEqualizer: 55,
-        sharpness: 8,
-        gamma: 4,
-        colorTemp: 5,
-        colorTempRed: 48,
-        colorTempGreen: 48,
-        colorTempBlue: 50,
-        overdrive: 3,
-        mprt: false,
-        adaptiveSync: false,
-        blueLightFilter: 0,
-        dcr: false,
-        sixAxisHue: { red: 50, yellow: 50, green: 50, cyan: 50, blue: 50, magenta: 50 },
-        sixAxisSaturation: { red: 92, yellow: 78, green: 84, cyan: 86, blue: 95, magenta: 90 },
-      },
-    },
-    {
-      id: 'builtin-cs2-vivid',
-      name: 'Z-CS2 极致艳丽',
-      gameTag: 'CS2',
-      description:
-        '对标 ZywOo / m0NESY (Color Vibrance 20 满血艳丽强索敌，对应物理玩家2)：Gamma 2.4 锁黑去雾 + 对比度 60 + 亮度 95 + 暗部 65 + 锐度 8，六轴近满饱和 (R100/B100/M98/Y90) 极强人物剥离，兼容 OSD DAC 80–100。',
-      author: 'Z-DECK',
-      slot: 'gamer2',
-      isBuiltIn: true,
-      createdAt: '2026-12-02T00:00:00Z',
-      updatedAt: '2026-12-02T00:00:00Z',
-      settings: {
-        displayMode: 2,
-        colorSpace: 0,
-        brightness: 95,
-        contrast: 60,
-        blackEqualizer: 65,
-        sharpness: 8,
-        gamma: 4,
-        colorTemp: 5,
-        colorTempRed: 50,
-        colorTempGreen: 48,
-        colorTempBlue: 48,
-        overdrive: 3,
-        mprt: false,
-        adaptiveSync: false,
-        blueLightFilter: 0,
-        dcr: false,
-        sixAxisHue: { red: 52, yellow: 51, green: 50, cyan: 50, blue: 50, magenta: 52 },
-        sixAxisSaturation: { red: 100, yellow: 90, green: 92, cyan: 94, blue: 100, magenta: 98 },
-      },
-    },
-    {
-      id: 'builtin-cs2-crisp',
-      name: 'Z-CS2 锐利深黑',
-      gameTag: 'CS2',
-      description:
-        '对标 donk / ropz 极高对比锋利枪法流（对应物理玩家3）：Gamma 2.4 + 对比度 64 + 亮度 92 + 暗部 45 + 锐度 9，压绿冰透冷白 R48/G46/B50，高红蓝 (R94/B96) 强压发灰感，头线与准星反差极强。',
-      author: 'Z-DECK',
-      slot: 'gamer3',
-      isBuiltIn: true,
-      createdAt: '2026-12-02T00:00:00Z',
-      updatedAt: '2026-12-02T00:00:00Z',
-      settings: {
-        displayMode: 3,
-        colorSpace: 0,
-        brightness: 92,
-        contrast: 64,
-        blackEqualizer: 45,
-        sharpness: 9,
-        gamma: 4,
-        colorTemp: 5,
-        colorTempRed: 48,
-        colorTempGreen: 46,
-        colorTempBlue: 50,
-        overdrive: 3,
-        mprt: false,
-        adaptiveSync: false,
-        blueLightFilter: 0,
-        dcr: false,
-        sixAxisHue: { red: 50, yellow: 50, green: 50, cyan: 50, blue: 50, magenta: 50 },
-        sixAxisSaturation: { red: 94, yellow: 72, green: 78, cyan: 84, blue: 96, magenta: 88 },
-      },
-    },
-    {
-      id: 'builtin-desktop',
-      name: '桌面日常 · 清透标准',
-      gameTag: 'Desktop',
-      description:
-        '正常日间办公与浏览调校：亮度 76 + Gamma 2.4 去雾 + 对比度 54 + 暗部 45 + 锐度 6，清透自然白 R50/G49/B49，六轴温和补彩 (60–66) 消除雾面 TN 灰淡感，不切模式与 VRR。',
-      author: 'Z-DECK',
-      slot: null,
-      isBuiltIn: true,
-      createdAt: '2026-12-02T00:00:00Z',
-      updatedAt: '2026-12-02T00:00:00Z',
-      settings: {
-        colorSpace: 0,
-        brightness: 76,
-        contrast: 54,
-        blackEqualizer: 45,
-        sharpness: 6,
-        gamma: 4,
-        colorTemp: 5,
-        colorTempRed: 50,
-        colorTempGreen: 49,
-        colorTempBlue: 49,
-        overdrive: 2,
-        mprt: false,
-        blueLightFilter: 0,
-        dcr: false,
-        sixAxisHue: { red: 50, yellow: 50, green: 50, cyan: 50, blue: 50, magenta: 50 },
-        sixAxisSaturation: { red: 64, yellow: 60, green: 60, cyan: 62, blue: 66, magenta: 62 },
-      },
-    },
-    {
-      id: 'builtin-val',
-      name: 'VALORANT 鲜明索敌',
-      gameTag: 'VALORANT',
-      description: '定向拔高红/品红/黄描边分离度，适配 400Hz 动态清晰度与技能场景。',
-      author: 'Z-DECK',
-      slot: null,
-      isBuiltIn: true,
-      createdAt: '2026-12-02T00:00:00Z',
-      updatedAt: '2026-12-02T00:00:00Z',
-      settings: {
-        displayMode: 2,
-        colorSpace: 0,
-        brightness: 88,
-        contrast: 50,
-        blackEqualizer: 65,
-        sharpness: 7,
-        gamma: 3,
-        colorTemp: 5,
-        colorTempRed: 50,
-        colorTempGreen: 48,
-        colorTempBlue: 48,
-        overdrive: 3,
-        mprt: false,
-        adaptiveSync: false,
-        blueLightFilter: 0,
-        dcr: false,
-        sixAxisHue: { red: 50, yellow: 50, green: 50, cyan: 50, blue: 50, magenta: 50 },
-        sixAxisSaturation: { red: 88, yellow: 86, green: 72, cyan: 75, blue: 84, magenta: 92 },
-      },
-    },
-  ];
+  private profiles: DisplayProfile[] = builtInProfiles.map(({ revision: _revision, slot, ...profile }) => ({
+    ...structuredClone(profile), slot: slot as ProfileSlot, author: 'Z-DECK', isBuiltIn: true,
+    createdAt: '2026-12-02T00:00:00Z', updatedAt: '2026-12-02T00:00:00Z',
+  }));
 
   private autoGameRules: AutoGameRule[] = [
     {
@@ -707,6 +562,10 @@ class MockHardwareBridge implements HardwareBridge {
           colorTempRed: this.features.colorTempRed,
           colorTempGreen: this.features.colorTempGreen,
           colorTempBlue: this.features.colorTempBlue,
+          blackLevelRed: this.features.blackLevelRed,
+          blackLevelGreen: this.features.blackLevelGreen,
+          blackLevelBlue: this.features.blackLevelBlue,
+          ...(p.includeGpuSettings ? structuredClone(this.gpu) : {}),
           gamma: this.features.gamma,
           colorSpace: this.features.colorSpace,
           blueLightFilter: this.features.blueLightFilter,
@@ -782,7 +641,9 @@ class MockHardwareBridge implements HardwareBridge {
       case 'profiles.apply': {
         const prof = this.profiles.find((x) => x.id === p.id);
         if (!prof) throw new Error('Profile not found');
-        this.applySnapshotLocal(prof.settings);
+        this.applySnapshotLocal(prof.settings, prof.gameTag, prof.slot);
+        this.previewBackup = null;
+        await this.publishMockHealth();
         this.activeProfileId = prof.id;
         this.pushLog({
           op: 'SET',
@@ -802,30 +663,11 @@ class MockHardwareBridge implements HardwareBridge {
 
       case 'profiles.previewStart': {
         if (!this.previewBackup) {
-          this.previewBackup = {
-            displayMode: this.features.displayMode,
-            brightness: this.features.brightness,
-            contrast: this.features.contrast,
-            blackEqualizer: this.features.blackEqualizer,
-            sharpness: this.features.sharpness,
-            overdrive: this.features.overdrive,
-            overdriveUser: this.features.overdriveUser,
-            mprt: this.features.mprt,
-            colorTemp: this.features.colorTemp,
-            colorTempRed: this.features.colorTempRed,
-            colorTempGreen: this.features.colorTempGreen,
-            colorTempBlue: this.features.colorTempBlue,
-            gamma: this.features.gamma,
-            colorSpace: this.features.colorSpace,
-            blueLightFilter: this.features.blueLightFilter,
-            dcr: this.features.dcr,
-            adaptiveSync: this.features.adaptiveSync,
-            aspectRatio: this.features.aspectRatio,
-            sixAxisHue: { ...this.features.sixAxisHue },
-            sixAxisSaturation: { ...this.features.sixAxisSaturation },
-          };
+          this.previewBackup = { features: this.cloneFeatures(), gpu: structuredClone(this.gpu),
+            ownsDvc: this.ownsDvc, ownedBlack: new Set(this.ownedBlack) };
         }
-        this.applySnapshotLocal(p.settings as ProfileSnapshot);
+        this.applySnapshotLocal(p.settings as ProfileSnapshot, p.gameTag as string | undefined, p.slot as ProfileSlot);
+        await this.publishMockHealth();
         return { previewActive: true, features: this.cloneFeatures() } as TResult;
       }
 
@@ -838,8 +680,13 @@ class MockHardwareBridge implements HardwareBridge {
 
       case 'profiles.previewRevert': {
         if (this.previewBackup) {
-          this.applySnapshotLocal(this.previewBackup);
+          const backup = this.previewBackup;
+          this.features = backup.features;
+          this.gpu = backup.gpu;
+          this.ownedBlack = backup.ownedBlack;
+          this.ownsDvc = backup.ownsDvc;
           this.previewBackup = null;
+          await this.publishMockHealth();
         }
         this.emit('profiles.previewChanged', { previewActive: false, previewLabel: null });
         return { previewActive: false, features: this.cloneFeatures() } as TResult;
@@ -1004,7 +851,7 @@ class MockHardwareBridge implements HardwareBridge {
             nvidia: {
               available: true,
               displayName: '\\\\.\\DISPLAY1',
-              digitalVibrance: 50,
+              digitalVibrance: this.gpu.gpuVibrance,
               digitalVibranceMin: 0,
               digitalVibranceMax: 100,
               digitalVibranceDefault: 50,
@@ -1013,8 +860,8 @@ class MockHardwareBridge implements HardwareBridge {
               activeTrialPresetId: null,
               trialExpiresAtUtc: null,
             },
-            gpuLut: { available: true, config: { enabled: false, shadowLift: 0, contrastCurve: 0, gamma: 1.0 }, circadianWarmth: 0, maxDeviationFromIdentity: 0, externallyOverridden: false },
-            mhc2: { available: true, enabled: false, profileFileName: 'KtcZDeck_25M1_sRGB_MHC2.icm', deviceKey: 'MOCK', matrix3x3: [1, 0, 0, 0, 1, 0, 0, 0, 1], note: '当前为显示器原生色域直通' },
+            gpuLut: { available: true, config: { ...this.gpu.gpuLut }, circadianWarmth: 0, maxDeviationFromIdentity: 0, externallyOverridden: false },
+            mhc2: { available: true, enabled: this.gpu.desktopMhc2Srgb, profileFileName: 'KtcZDeck_25M1_sRGB_MHC2.icm', deviceKey: 'MOCK', matrix3x3: [1, 0, 0, 0, 1, 0, 0, 0, 1] },
             circadian: { enabled: false, pausedForGame: false, nightFactor: 0, targetBrightness: 76, targetWarmth: 0, phaseLabel: '日间', lastAppliedAt: null },
             selfHeal: { enabled: true, autoApplyOnStartup: true, lastHealAt: null, lastHealReason: null, lastHealProfileName: null, lastHealMismatchCount: 0, totalHealCount: 0 },
             currentMode: { width: 1920, height: 1080, refreshHz: 400, bitsPerPel: 32, fixedOutput: 0 },
@@ -1028,9 +875,18 @@ class MockHardwareBridge implements HardwareBridge {
       }
 
       case 'display.setGpuVibrance':
+        this.gpu.gpuVibrance = Number(p.level);
+        this.ownsDvc = false;
+        return this.invoke<TResult>('display.getLinkHealth');
       case 'display.setGpuLut':
       case 'display.resetGpuLut':
+        this.gpu.gpuLut = (p.config as GpuLutConfig) ?? neutralLut;
+        if (p.persistDesktop !== false) this.preferences.desktopGpuLut = this.gpu.gpuLut;
+        return this.invoke<TResult>('display.getLinkHealth');
       case 'display.setMhc2Srgb':
+        this.gpu.desktopMhc2Srgb = Boolean(p.enabled);
+        if (p.persistDesktop !== false) this.preferences.desktopMhc2SrgbEnabled = this.gpu.desktopMhc2Srgb;
+        return this.invoke<TResult>('display.getLinkHealth');
       case 'display.applyMode':
       case 'display.restoreNativeMode':
       case 'display.qftStartTrial':
@@ -1056,7 +912,19 @@ class MockHardwareBridge implements HardwareBridge {
     }
   }
 
-  private applySnapshotLocal(s: ProfileSnapshot) {
+  private async publishMockHealth() {
+    const { health } = await this.invoke<{ health: unknown }>('display.getLinkHealth');
+    this.emit('link.healthChanged', health);
+  }
+
+  private applySnapshotLocal(s: ProfileSnapshot, gameTag?: string, slot?: ProfileSlot) {
+    const game = gameTag ? gameTag.toLowerCase() !== 'desktop' : !!slot;
+    if (s.gpuVibrance != null || this.ownsDvc) {
+      this.gpu.gpuVibrance = s.gpuVibrance ?? 50;
+      this.ownsDvc = this.gpu.gpuVibrance !== 50;
+    }
+    this.gpu.gpuLut = s.gpuLut ?? (game ? neutralLut : this.preferences.desktopGpuLut ?? neutralLut);
+    this.gpu.desktopMhc2Srgb = !game && (s.desktopMhc2Srgb ?? this.preferences.desktopMhc2SrgbEnabled ?? false);
     if (s.displayMode !== undefined) this.features.displayMode = s.displayMode;
     if (s.mprt !== undefined) this.features.mprt = s.mprt;
     if (s.adaptiveSync !== undefined) this.features.adaptiveSync = s.adaptiveSync;
@@ -1066,9 +934,12 @@ class MockHardwareBridge implements HardwareBridge {
     if (s.colorTempRed !== undefined) this.features.colorTempRed = s.colorTempRed;
     if (s.colorTempGreen !== undefined) this.features.colorTempGreen = s.colorTempGreen;
     if (s.colorTempBlue !== undefined) this.features.colorTempBlue = s.colorTempBlue;
-    if (s.blackLevelRed !== undefined) this.features.blackLevelRed = s.blackLevelRed;
-    if (s.blackLevelGreen !== undefined) this.features.blackLevelGreen = s.blackLevelGreen;
-    if (s.blackLevelBlue !== undefined) this.features.blackLevelBlue = s.blackLevelBlue;
+    for (const key of blackChannels) {
+      const value = s[key] ?? (this.ownedBlack.has(key) ? 50 : undefined);
+      if (value === undefined) continue;
+      this.features[key] = value;
+      if (value === 50) this.ownedBlack.delete(key); else this.ownedBlack.add(key);
+    }
     if (s.gamma !== undefined) this.features.gamma = s.gamma;
     if (s.blueLightFilter !== undefined) this.features.blueLightFilter = s.blueLightFilter;
     if (s.brightness !== undefined) this.features.brightness = s.brightness;

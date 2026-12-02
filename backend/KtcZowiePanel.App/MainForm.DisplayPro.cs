@@ -18,7 +18,7 @@ internal sealed partial class MainForm
     private int lastHealMismatches;
     private int totalHealCount;
     private bool displayModeChangedForGame;
-    private bool dvcModifiedForGame;
+    private bool dvcModifiedByProfile;
     private bool wasDisconnected;
     private (long PixelClockHz, int HTotal, int VTotal, int TargetWidth, int TargetHeight, int RefreshRounded) lastTimingSig;
     private DateTimeOffset? lastCircadianAppliedAt;
@@ -38,18 +38,20 @@ internal sealed partial class MainForm
         circadianTimer.Start();
     }
 
-    private void OnMonitorInitializedDisplayPro()
+    private async Task OnMonitorInitializedDisplayProAsync()
     {
         lastTimingSig = CaptureTimingSignature(monitor.CurrentMonitor);
         // Apply initial desktop GPU preferences cleanly (MHC2 sRGB & Desktop LUT) without disturbing games.
         bool inGame = autoGame.CurrentMatchedProcess != null;
-        if (!inGame)
+        if (!inGame && monitor.CurrentMonitor is { IsKtc25M1: true, DdcAvailable: true })
         {
             var prefs = store.Preferences;
             try
             {
-                if (!prefs.DesktopGpuLut.IsIdentity) gpuLut.Apply(CurrentGdiDevice, prefs.DesktopGpuLut);
-                if (prefs.DesktopMhc2SrgbEnabled) mhc2.SetEnabled(CurrentGdiDevice, true);
+                var active = store.Profiles.FirstOrDefault(p => p.Id == store.ActiveProfileId);
+                var ext = active != null && prefs.AutoApplyOnStartup ? ProfileCodec.ExtractGpuExtensions(active.Settings) : new(null, null, null);
+                await hardware.Run(() => ApplyProfileGpuExtensions(ext,
+                    active != null && prefs.AutoApplyOnStartup && HardwareSession.IsGameProfile(active.GameTag, active.Slot)), exclusive: true, lifetime.Token);
             }
             catch (Exception ex) { AppLogger.Warn("DisplayPro", $"Initial desktop GPU setup skipped: {ex.Message}"); }
         }
@@ -66,6 +68,9 @@ internal sealed partial class MainForm
         circadianTimer.Stop();
         circadianTimer.Dispose();
         try { selfHealCts?.Cancel(); selfHealCts?.Dispose(); } catch { }
+        if (dvcModifiedByProfile)
+            try { nvApi.SetDigitalVibrance(CurrentGdiDevice, 50); }
+            catch (Exception ex) { AppLogger.Warn("NVAPI", $"Restore on exit: {ex.Message}"); }
         nvApi.Dispose();
         gpuLut.Dispose();
         mhc2.Dispose();
@@ -74,46 +79,93 @@ internal sealed partial class MainForm
     private static (long PixelClockHz, int HTotal, int VTotal, int TargetWidth, int TargetHeight, int RefreshRounded) CaptureTimingSignature(MonitorIdentity m) =>
         (m.PixelClockHz, m.HTotal, m.VTotal, m.TargetWidth, m.TargetHeight, (int)Math.Round(m.RefreshRateHz));
 
-    private void ApplyProfileGpuExtensions(DisplayProfile profile, bool isGameContext, AutoGameRule? rule = null)
+    public Func<Task> CaptureGpuRollback()
     {
         string dev = CurrentGdiDevice;
-        var ext = ProfileCodec.ExtractGpuExtensions(profile.Settings);
-
-        // 1. NVAPI Digital Vibrance (instant, zero DDC, FACEIT-whitelisted API)
-        try
+        var dvc = nvApi.GetDigitalVibrance(dev);
+        bool ownedDvc = dvcModifiedByProfile;
+        bool srgb = mhc2.GetStatus(dev).Enabled;
+        var restoreRamp = gpuLut.CaptureRollback(dev);
+        return async () =>
         {
-            if (ext.GpuVibrance.HasValue)
+            bool reload = false;
+            try
             {
-                nvApi.SetDigitalVibrance(dev, ext.GpuVibrance.Value);
-                if (isGameContext) dvcModifiedForGame = true;
+                reload = mhc2.GetStatus(dev).Enabled != srgb;
+                if (reload) mhc2.SetEnabled(dev, srgb);
             }
-            else if (!isGameContext && dvcModifiedForGame)
+            finally
             {
-                nvApi.SetDigitalVibrance(dev, 50);
-                dvcModifiedForGame = false;
+                try
+                {
+                    if (dvc.HasValue && nvApi.GetDigitalVibrance(dev) != dvc) nvApi.SetDigitalVibrance(dev, dvc.Value);
+                    dvcModifiedByProfile = ownedDvc;
+                }
+                finally
+                {
+                    restoreRamp();
+                    if (reload) await GpuLutService.VerifyAfterWcsChangeAsync(restoreRamp);
+                }
+            }
+        };
+    }
+
+    public async Task<List<ProfileMismatch>> ApplyProfileGpuExtensions(ProfileGpuExtensions ext, bool isGameContext)
+    {
+        string dev = CurrentGdiDevice;
+        var failures = new List<ProfileMismatch>();
+        void Apply(string key, object target, Action operation)
+        {
+            try { operation(); }
+            catch (Exception ex)
+            {
+                failures.Add(new(key, target, null));
+                AppLogger.Warn("ProfileGPU", $"{key} failed: {ex.Message}");
             }
         }
-        catch (Exception ex) { AppLogger.Warn("NVAPI", $"Profile DVC apply skipped: {ex.Message}"); }
-
-        // 2. GPU 1D LUT (shadow lift / S-curve)
-        try
+        if (ext.GpuVibrance.HasValue || dvcModifiedByProfile)
         {
-            if (ext.GpuLut != null) gpuLut.Apply(dev, ext.GpuLut);
-            else if (!isGameContext) gpuLut.Apply(dev, store.Preferences.DesktopGpuLut);
-            else gpuLut.Apply(dev, new GpuLutConfig());
+            int level = ext.GpuVibrance ?? 50;
+            Apply("gpuVibrance", level, () =>
+            {
+                if (nvApi.GetDigitalVibrance(dev) == null) throw new PanelException("NVAPI_UNAVAILABLE", "无法读取当前 DVC。");
+                if (level != 50) dvcModifiedByProfile = true;
+                nvApi.SetDigitalVibrance(dev, level);
+                dvcModifiedByProfile = level != 50;
+            });
         }
-        catch (Exception ex) { AppLogger.Warn("GpuLut", $"Profile LUT apply skipped: {ex.Message}"); }
 
-        // 3. Windows MHC2 Desktop True sRGB (always passthrough during games!)
-        try
+        bool wantMhc2 = !isGameContext && (ext.DesktopMhc2Srgb ?? store.Preferences.DesktopMhc2SrgbEnabled);
+        bool reload = false;
+        Apply("desktopMhc2Srgb", wantMhc2, () =>
         {
-            bool wantMhc2 = !isGameContext && (ext.DesktopMhc2Srgb ?? store.Preferences.DesktopMhc2SrgbEnabled);
-            if (wantMhc2 != mhc2.IsEnabled)
-                mhc2.SetEnabled(dev, wantMhc2);
+            var current = mhc2.GetStatus(dev);
+            reload = wantMhc2 != current.Enabled || (wantMhc2 && current.ProfileFileName != Mhc2ProfileService.ProfileFileName);
+            if (reload) mhc2.SetEnabled(dev, wantMhc2);
+        });
+        var lut = ext.GpuLut ?? (isGameContext ? new GpuLutConfig() : store.Preferences.DesktopGpuLut);
+        bool pauseWarmth = isGameContext && store.Preferences.Circadian.PauseInGame && gpuLut.CurrentCircadianWarmth != 0;
+        if (ext.GpuLut != null || !lut.IsIdentity || !gpuLut.CurrentConfig.IsIdentity || pauseWarmth)
+        {
+            try
+            {
+                int warmth = pauseWarmth ? 0 : gpuLut.CurrentCircadianWarmth;
+                var status = gpuLut.Apply(dev, lut, warmth);
+                if (reload) await GpuLutService.VerifyAfterWcsChangeAsync(() => status = gpuLut.Apply(dev, lut, warmth));
+                AppLogger.Info("GpuLut", $"Verified {dev} lift={lut.ShadowLift}, S={lut.ContrastCurve}, gamma={lut.Gamma}, maxDeviation={status.MaxDeviationFromIdentity}");
+            }
+            catch (Exception ex)
+            {
+                failures.Add(new("gpuLut", lut, null));
+                AppLogger.Warn("ProfileGPU", $"gpuLut failed: {ex.Message}");
+            }
         }
-        catch (Exception ex) { AppLogger.Warn("MHC2", $"Profile MHC2 toggle skipped: {ex.Message}"); }
+        return failures;
+    }
 
-        // 4. Optional AutoGame display mode (CS2 4:3 GPU-stretched zero-black-screen or refresh policy)
+    private void ApplyProfileDisplayMode(bool isGameContext, AutoGameRule? rule = null)
+    {
+        string dev = CurrentGdiDevice;
         try
         {
             if (isGameContext && rule != null && (rule.TargetWidth.HasValue || rule.TargetRefreshHz.HasValue))
@@ -144,21 +196,13 @@ internal sealed partial class MainForm
         }
         catch (Exception ex) { AppLogger.Warn("DisplayMode", $"AutoGame display mode switch skipped: {ex.Message}"); }
 
-        // 5. Circadian pause in game / immediate restore on desktop
-        if (isGameContext && store.Preferences.Circadian.PauseInGame)
-            gpuLut.SetCircadianWarmth(dev, 0);
-        else
-            _ = EvaluateCircadianAsync(force: true);
-
-        _ = PushLinkHealthAsync();
     }
 
     private async Task<int> ApplyAutoGameProfileAsync(string profileId, Func<bool> stillCurrent, AutoGameRule? rule)
     {
-        var profile = store.Get(profileId);
         bool isGame = rule != null;
-        ApplyProfileGpuExtensions(profile, isGame, rule);
-        var result = await hardware.ApplyAsync(profileId, lifetime.Token, stillCurrent);
+        var result = await hardware.ApplyAsync(profileId, lifetime.Token, stillCurrent, isGame, () => ApplyProfileDisplayMode(isGame, rule));
+        if (!isGame) _ = EvaluateCircadianAsync(force: true);
         _ = PushLinkHealthAsync();
         return result.Mismatches.Count;
     }
@@ -245,7 +289,8 @@ internal sealed partial class MainForm
                 monitor.InvalidateFreshCache();
             }
 
-            var result = await hardware.ApplyAsync(profile.Id, ct);
+            var result = await hardware.ApplyAsync(profile.Id, ct, () => !PreviewActive && (store.ActiveProfileId ?? store.Preferences.DefaultDesktopProfileId) == profile.Id,
+                autoGame.CurrentMatchedProcess != null || HardwareSession.IsGameProfile(profile.GameTag, profile.Slot));
             if (ct.IsCancellationRequested || shuttingDown) return;
 
             lastHealAt = DateTimeOffset.UtcNow;
@@ -317,7 +362,7 @@ internal sealed partial class MainForm
 
     private async Task EvaluateCircadianAsync(bool force = false)
     {
-        if (shuttingDown || !started) return;
+        if (shuttingDown || !started || PreviewActive) return;
         var cfg = store.Preferences.Circadian;
         bool inGame = autoGame.CurrentMatchedProcess != null;
         if (!cfg.Enabled || (cfg.PauseInGame && inGame))
@@ -326,7 +371,6 @@ internal sealed partial class MainForm
                 gpuLut.SetCircadianWarmth(CurrentGdiDevice, 0);
             return;
         }
-        if (PreviewActive) return;
 
         var (_, targetB, targetW, _) = CircadianService.Evaluate(cfg, DateTime.Now.TimeOfDay);
         if (force || gpuLut.CurrentCircadianWarmth != targetW)
@@ -379,7 +423,12 @@ internal sealed partial class MainForm
     // --- RPC endpoints wired from RpcRouter ---
     public async Task<object> SetGpuVibranceAsync(int level)
     {
-        int actual = nvApi.SetDigitalVibrance(CurrentGdiDevice, level);
+        int actual = await hardware.Write(() =>
+        {
+            int value = nvApi.SetDigitalVibrance(CurrentGdiDevice, level);
+            dvcModifiedByProfile = false;
+            return Task.FromResult(value);
+        }, exclusive: true, lifetime.Token);
         var health = await GetLinkHealthAsync(lifetime.Token);
         PushEvent("link.healthChanged", health);
         return new { level = actual, health };
@@ -387,7 +436,7 @@ internal sealed partial class MainForm
 
     public async Task<object> SetGpuLutAsync(GpuLutConfig config, bool persistDesktop)
     {
-        var status = gpuLut.Apply(CurrentGdiDevice, config);
+        var status = await hardware.Write(() => Task.FromResult(gpuLut.Apply(CurrentGdiDevice, config)), exclusive: true, lifetime.Token);
         if (persistDesktop)
             SetPreferences(store.Preferences with { DesktopGpuLut = status.Config });
         var health = await GetLinkHealthAsync(lifetime.Token);
@@ -397,7 +446,7 @@ internal sealed partial class MainForm
 
     public async Task<object> ResetGpuLutAsync(bool persistDesktop)
     {
-        var status = gpuLut.Reset(CurrentGdiDevice, resetWarmth: false);
+        var status = await hardware.Write(() => Task.FromResult(gpuLut.Reset(CurrentGdiDevice, resetWarmth: false)), exclusive: true, lifetime.Token);
         if (persistDesktop)
             SetPreferences(store.Preferences with { DesktopGpuLut = status.Config });
         var health = await GetLinkHealthAsync(lifetime.Token);
@@ -407,7 +456,15 @@ internal sealed partial class MainForm
 
     public async Task<object> SetMhc2SrgbAsync(bool enabled, bool persistDesktop)
     {
-        var status = mhc2.SetEnabled(CurrentGdiDevice, enabled);
+        var status = await hardware.Write(async () =>
+        {
+            string dev = CurrentGdiDevice;
+            var before = mhc2.GetStatus(dev);
+            if (before.Enabled == enabled && (!enabled || before.ProfileFileName == Mhc2ProfileService.ProfileFileName)) return before;
+            var preserve = gpuLut.CaptureRollback(dev);
+            try { return mhc2.SetEnabled(dev, enabled); }
+            finally { await GpuLutService.VerifyAfterWcsChangeAsync(preserve); }
+        }, exclusive: true, lifetime.Token);
         if (persistDesktop)
             SetPreferences(store.Preferences with { DesktopMhc2SrgbEnabled = status.Enabled });
         var health = await GetLinkHealthAsync(lifetime.Token);
@@ -489,5 +546,5 @@ internal sealed partial class MainForm
     public ProfileGpuExtensions CaptureCurrentGpuExtensions() => new(
         nvApi.GetDigitalVibrance(CurrentGdiDevice),
         gpuLut.CurrentConfig.IsIdentity ? null : gpuLut.CurrentConfig,
-        mhc2.IsEnabled ? true : null);
+        mhc2.GetStatus(CurrentGdiDevice).Enabled ? true : null);
 }

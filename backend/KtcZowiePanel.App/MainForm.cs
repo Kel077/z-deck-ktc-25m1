@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 namespace KtcZowiePanel.App;
 
-internal sealed partial class MainForm : Form
+internal sealed partial class MainForm : Form, IProfileGpu
 {
     private static readonly Color Canvas = Color.FromArgb(238, 242, 247);
     private static readonly HashSet<string> ShellWindowClasses = new(StringComparer.OrdinalIgnoreCase)
@@ -44,7 +44,7 @@ internal sealed partial class MainForm : Form
     {
         this.monitor = monitor;
         this.store = store;
-        hardware = new(monitor, store);
+        hardware = new(monitor, store, this);
         Text = "KTC 25M1 · Z-DECK";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
@@ -199,8 +199,12 @@ internal sealed partial class MainForm : Form
         });
     }
 
-    private void OnPreviewChanged(bool active, string? label) =>
+    private void OnPreviewChanged(bool active, string? label)
+    {
         PushEvent("profiles.previewChanged", new { previewActive = active, previewLabel = label });
+        _ = PushLinkHealthAsync();
+        if (!active && !Visible) ScheduleTrayTrim();
+    }
 
     private async Task InitializeMonitorAsync()
     {
@@ -223,6 +227,8 @@ internal sealed partial class MainForm : Form
                     var resolved = existingActive != null && existingActive.Slot == null
                         ? existingActive
                         : matched;
+                    if (existingActive != null && existingActive.Id == resolved?.Id)
+                        hardware.ResumeBlackOwnership(existingActive);
                     store.SetActive(resolved?.Id);
                     PushEvent("profiles.activeChanged", new
                     {
@@ -239,7 +245,7 @@ internal sealed partial class MainForm : Form
                     catch (Exception ex) { AppLogger.Error("AutoGame", "Startup refresh failed", ex); tray.Report(ex.Message); }
                     UpdatePolling();
                     PushHostStateSync();
-                    OnMonitorInitializedDisplayPro();
+                    _ = OnMonitorInitializedDisplayProAsync();
                 });
             }
         }
@@ -476,10 +482,9 @@ internal sealed partial class MainForm : Form
     {
         var profile = store.Get(id);
         autoGame.NotifyManualSelection();
-        bool isGame = profile.Slot != null || (!string.IsNullOrWhiteSpace(profile.GameTag) &&
-            !string.Equals(profile.GameTag, "Desktop", StringComparison.OrdinalIgnoreCase));
-        ApplyProfileGpuExtensions(profile, isGameContext: isGame);
-        var result = await hardware.ApplyAsync(id, lifetime.Token);
+        bool isGame = HardwareSession.IsGameProfile(profile.GameTag, profile.Slot);
+        var result = await hardware.ApplyAsync(id, lifetime.Token, beforeDdc: () => ApplyProfileDisplayMode(isGame));
+        if (!isGame) _ = EvaluateCircadianAsync(force: true);
         PushEvent("profiles.activeChanged", new
         {
             activeProfileId = store.ActiveProfileId,
@@ -585,20 +590,22 @@ internal sealed partial class MainForm : Form
         if (e.Source == "osd_external" && e.ChangedKeys.Contains("displayMode", StringComparer.Ordinal))
         {
             int mode = e.Features.DisplayMode;
-            OnUiThread(() => HandlePhysicalDisplayModeChanged(mode));
+            OnUiThread(() => _ = HandlePhysicalDisplayModeChanged(mode));
         }
     }
 
-    private void HandlePhysicalDisplayModeChanged(int displayMode)
+    private async Task HandlePhysicalDisplayModeChanged(int displayMode)
     {
         if (shuttingDown) return;
+        int seq = ++physicalSlotSeq;
         if (PreviewActive)
         {
-            hardware.DiscardPreview();
+            try { await hardware.Run(async () => { await hardware.DiscardForHardwareChangeAsync(); return true; }, exclusive: true, lifetime.Token); }
+            catch (Exception ex) { if (!shuttingDown) tray.Report(ex.Message); return; }
+            if (seq != physicalSlotSeq || shuttingDown) return;
             ShowHud("预览已结束", $"已通过物理按键切至模式 {displayMode}");
         }
         autoGame.NotifyManualSelection();
-        int seq = ++physicalSlotSeq;
         var matched = store.FindByDisplayMode(displayMode);
         store.SetActive(matched?.Id);
         bool willSync = matched != null && store.Preferences.SyncPhysicalSlots;
@@ -626,11 +633,11 @@ internal sealed partial class MainForm : Form
             if (seq != physicalSlotSeq || shuttingDown || PreviewActive) return;
             if (monitor.CurrentFeatures.DisplayMode != expectedDisplayMode) return;
             var profile = store.Get(profileId);
-            ApplyProfileGpuExtensions(profile, isGameContext: true);
             var result = await hardware.ApplyToCurrentModeAsync(profileId, expectedDisplayMode, lifetime.Token);
             if (seq != physicalSlotSeq || shuttingDown) return;
             completedName = profile.Name;
             succeeded = true;
+            _ = PushLinkHealthAsync();
             ShowHud(profile.Name, result.Mismatches.Count == 0
                 ? $"物理玩家 {expectedDisplayMode} · 已自动同步软件预设"
                 : $"物理玩家 {expectedDisplayMode} · {result.Mismatches.Count} 项受硬件限制");

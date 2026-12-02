@@ -630,6 +630,8 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const res = await bridge.invoke<{ previewActive: boolean; features: MonitorFeatures }>('profiles.previewStart', {
         settings,
         label,
+        gameTag: profileDraft?.gameTag,
+        slot: profileDraft?.slot,
       });
       setFeatures(mergeIncomingFeatures(res.features));
       setPreview({ active: true, label, profileDraft });

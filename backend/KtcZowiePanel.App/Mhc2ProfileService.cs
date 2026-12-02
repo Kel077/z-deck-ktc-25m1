@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace KtcZowiePanel.App;
@@ -19,7 +20,10 @@ public sealed record Mhc2Status(
 /// </summary>
 internal sealed class Mhc2ProfileService : IDisposable
 {
-    public const string ProfileFileName = "KtcZDeck_25M1_sRGB_MHC2.icm";
+    // InstallColorProfile can succeed while retaining older bytes with the same basename.
+    private const string ProfileStem = "KtcZDeck_25M1_sRGB_MHC2";
+    private static readonly byte[] Calibration = BuildMhc2IccBytes();
+    public static readonly string ProfileFileName = $"{ProfileStem}_{Convert.ToHexString(SHA256.HashData(Calibration))[..12]}.icm";
 
     // KTC 25M1 (SKG2513) live EDID primaries from Tianchi
     public const double DefaultRx = 0.6543, DefaultRy = 0.3330;
@@ -29,19 +33,17 @@ internal sealed class Mhc2ProfileService : IDisposable
 
     private readonly object gate = new();
     private readonly string cacheFolder;
-    private bool enabled;
-    private string? activeDeviceKey;
+    private sealed record PreviousAssociation(string DeviceKey, bool PerUser, string? UserDefault);
+    private PreviousAssociation? previous;
 
     public Mhc2ProfileService(string dataFolder)
     {
         cacheFolder = Path.Combine(dataFolder, "color");
     }
 
-    public bool IsEnabled { get { lock (gate) return enabled; } }
-
     /// <summary>
-    /// Computes the Bradford D65-adapted 3x3 linear sRGB -> Native Display CSC matrix.
-    /// White point [1,1,1] maps identically to [1,1,1] with zero gray tint.
+    /// XYZ-to-XYZ correction for the Windows MHC2 stage on a BT.709 SDR wire.
+    /// The driver surrounds this with sRGB-to-XYZ and XYZ-to-sRGB conversions.
     /// </summary>
     public static double[,] ComputeSrgbClampMatrix(
         double rx = DefaultRx, double ry = DefaultRy,
@@ -59,7 +61,7 @@ internal sealed class Mhc2ProfileService : IDisposable
         var adapt = BuildBradford(wSrc, wDst);
         var mNativeD65 = Mul3(adapt, mNative);
         var invNative = Inv3(mNativeD65);
-        return Mul3(invNative, mSrgb);
+        return Mul3(mSrgb, invNative);
     }
 
     /// <summary>
@@ -91,6 +93,8 @@ internal sealed class Mhc2ProfileService : IDisposable
             ("desc", desc),
             ("cprt", cprt),
             ("wtpt", wtpt),
+            ("lumi", BuildXyzTag(0, maxNits, 0)),
+            ("chad", BuildAdaptationTag()),
             ("rXYZ", rXYZ),
             ("gXYZ", gXYZ),
             ("bXYZ", bXYZ),
@@ -98,7 +102,8 @@ internal sealed class Mhc2ProfileService : IDisposable
             ("MHC2", mhc2)
         };
 
-        const int tagCount = 10; // desc, cprt, wtpt, rXYZ, gXYZ, bXYZ, rTRC, gTRC, bTRC, MHC2
+        string[] order = ["desc", "cprt", "wtpt", "lumi", "chad", "rXYZ", "gXYZ", "bXYZ", "rTRC", "gTRC", "bTRC", "MHC2"];
+        int tagCount = order.Length;
         int dataOffset = 128 + 4 + tagCount * 12;
         var offsets = new Dictionary<string, (int Offset, int Size)>();
         var body = new MemoryStream();
@@ -137,8 +142,7 @@ internal sealed class Mhc2ProfileService : IDisposable
         WriteAscii(icc, 80, "ZDCK");
 
         // Tag Table
-        WriteU32(icc, 128, tagCount);
-        string[] order = ["desc", "cprt", "wtpt", "rXYZ", "gXYZ", "bXYZ", "rTRC", "gTRC", "bTRC", "MHC2"];
+        WriteU32(icc, 128, (uint)tagCount);
         for (int i = 0; i < order.Length; i++)
         {
             int entryPos = 132 + i * 12;
@@ -158,13 +162,15 @@ internal sealed class Mhc2ProfileService : IDisposable
         {
             var m = ComputeSrgbClampMatrix();
             string? devKey = OperatingSystem.IsWindows() ? ResolveMonitorDeviceKey(gdiDeviceName) : null;
+            string? active = devKey == null ? null : EffectiveDefault(devKey);
+            bool enabled = IsZDeckProfile(active);
             return new(
                 Available: OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(devKey),
                 Enabled: enabled,
-                ProfileFileName: ProfileFileName,
+                ProfileFileName: enabled ? active! : ProfileFileName,
                 DeviceKey: devKey,
                 Matrix3x3: Flatten(m),
-                Note: enabled ? "MHC2 硬件 sRGB 矩阵生效中（显示器保持 Native 模式，不锁亮度/OD）" : "当前为显示器原生色域直通");
+                Note: enabled ? "Windows 已选用 Z-Deck SDR ICC；建议使用 Native、Gamma 2.2。" : "Z-Deck MHC2 已关闭");
         }
     }
 
@@ -176,7 +182,7 @@ internal sealed class Mhc2ProfileService : IDisposable
             if (!OperatingSystem.IsWindows())
                 return new(false, false, ProfileFileName, null, Flatten(m), "仅支持 Windows 系统。");
 
-            string? devKey = ResolveMonitorDeviceKey(gdiDeviceName) ?? activeDeviceKey;
+            string? devKey = ResolveMonitorDeviceKey(gdiDeviceName);
             if (string.IsNullOrWhiteSpace(devKey))
                 throw new PanelException("MHC2_NO_DEVICE", "未找到 KTC 25M1 的 Windows 色彩管理设备接口。");
 
@@ -184,40 +190,42 @@ internal sealed class Mhc2ProfileService : IDisposable
             {
                 Directory.CreateDirectory(cacheFolder);
                 string localPath = Path.Combine(cacheFolder, ProfileFileName);
-                File.WriteAllBytes(localPath, BuildMhc2IccBytes(m));
-
-                if (!InstallColorProfileW(null, localPath))
+                byte[] bytes = Calibration;
+                string installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "spool", "drivers", "color", ProfileFileName);
+                if (!File.Exists(installed) || !File.ReadAllBytes(installed).AsSpan().SequenceEqual(bytes))
                 {
-                    int err = Marshal.GetLastWin32Error();
-                    // ERROR_FILE_EXISTS / already installed is fine if file already exists in color dir; still log warn.
-                    string sysColor = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "spool", "drivers", "color", ProfileFileName);
-                    if (!File.Exists(sysColor))
-                        throw new PanelException("MHC2_INSTALL_FAILED", $"安装 MHC2 色彩配置文件失败（Win32 错误 {err}）。");
+                    File.WriteAllBytes(localPath, bytes);
+                    Check(InstallColorProfileW(null, localPath), "安装 ICC");
+                    if (!File.ReadAllBytes(installed).AsSpan().SequenceEqual(bytes))
+                        throw new PanelException("MHC2_INSTALL_FAILED", "系统色彩目录里的 ICC 与目标矩阵不一致。");
                 }
 
-                // Enable per-user color profile list for this monitor so WCS association takes effect without admin elevation.
-                WcsSetUsePerUserProfiles(devKey, ClassMonitor, true);
-                if (!WcsAssociateColorProfileWithDevice(ScopeCurrentUser, ProfileFileName, devKey))
+                if (!string.Equals(EffectiveDefault(devKey), ProfileFileName, StringComparison.OrdinalIgnoreCase))
                 {
-                    int err = Marshal.GetLastWin32Error();
-                    throw new PanelException("MHC2_ASSOCIATE_FAILED", $"关联 MHC2 色彩配置到显示器失败（Win32 错误 {err}）。");
+                    previous ??= new(devKey, UsesPerUser(devKey), DefaultProfile(devKey, ScopeCurrentUser));
+                    try
+                    {
+                        Check(WcsSetUsePerUserProfiles(devKey, ClassMonitor, true), "启用个人色彩配置");
+                        Check(WcsAssociateColorProfileWithDevice(ScopeCurrentUser, ProfileFileName, devKey), "关联显示器 ICC");
+                        Check(WcsSetDefaultColorProfile(ScopeCurrentUser, devKey, ColorProfileTypeIcc, ColorProfileSubtypeNone, 0, ProfileFileName), "设置 SDR 默认 ICC");
+                        if (!string.Equals(EffectiveDefault(devKey), ProfileFileName, StringComparison.OrdinalIgnoreCase))
+                            throw new PanelException("MHC2_VERIFY_FAILED", "Windows 未读回目标 SDR 默认 ICC。");
+                    }
+                    catch
+                    {
+                        RestoreAssociation(devKey);
+                        throw;
+                    }
                 }
-                // Make sure our MHC2 profile is the default SDR profile on this monitor.
-                WcsSetDefaultColorProfile(ScopeCurrentUser, devKey, ColorProfileTypeIcc, ColorProfileSubtypeNone, 0, ProfileFileName);
-
-                enabled = true;
-                activeDeviceKey = devKey;
                 AppLogger.Info("MHC2", $"Associated {ProfileFileName} to {devKey}");
             }
             else
             {
-                WcsDisassociateColorProfileFromDevice(ScopeCurrentUser, ProfileFileName, devKey);
-                enabled = false;
+                RestoreAssociation(devKey);
                 AppLogger.Info("MHC2", $"Disassociated {ProfileFileName} from {devKey}");
             }
 
-            return new(true, enabled, ProfileFileName, devKey, Flatten(m),
-                enabled ? "已启用桌面真 sRGB（MHC2 硬件矩阵）" : "已恢复原生色域直通");
+            return GetStatus(gdiDeviceName);
         }
     }
 
@@ -225,12 +233,63 @@ internal sealed class Mhc2ProfileService : IDisposable
     {
         lock (gate)
         {
-            if (OperatingSystem.IsWindows() && enabled && !string.IsNullOrWhiteSpace(activeDeviceKey))
-            {
-                try { WcsDisassociateColorProfileFromDevice(ScopeCurrentUser, ProfileFileName, activeDeviceKey); } catch { }
-                enabled = false;
-            }
+            if (previous != null)
+                try { RestoreAssociation(previous.DeviceKey); }
+                catch (Exception ex) { AppLogger.Warn("MHC2", $"Restore on exit: {ex.Message}"); }
         }
+    }
+
+    private static void Check(bool ok, string operation)
+    {
+        if (!ok) throw new PanelException("MHC2_WCS_FAILED", $"{operation}失败（Win32 {Marshal.GetLastWin32Error()}）。");
+    }
+
+    private static bool UsesPerUser(string key)
+    {
+        Check(WcsGetUsePerUserProfiles(key, ClassMonitor, out bool perUser), "读取 ICC 关联范围");
+        return perUser;
+    }
+
+    private static string? DefaultProfile(string key, uint scope)
+    {
+        var name = new StringBuilder(512);
+        if (WcsGetDefaultColorProfile(scope, key, ColorProfileTypeIcc, ColorProfileSubtypeNone, 0, (uint)name.Capacity * 2, name))
+            return Path.GetFileName(name.ToString());
+        int error = Marshal.GetLastWin32Error();
+        if (error is 2 or 1168 or 2011) return null; // File/profile/association not found.
+        throw new PanelException("MHC2_READ_FAILED", $"读取默认 ICC 失败（Win32 {error}）。");
+    }
+
+    private static string? EffectiveDefault(string key) => DefaultProfile(key, UsesPerUser(key) ? ScopeCurrentUser : 0);
+
+    private static bool IsZDeckProfile(string? name) =>
+        string.Equals(name, ProfileStem + ".icm", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, ProfileFileName, StringComparison.OrdinalIgnoreCase);
+
+    private static void Disassociate(string key, string name)
+    {
+        if (!WcsDisassociateColorProfileFromDevice(ScopeCurrentUser, name, key) &&
+            Marshal.GetLastWin32Error() is not (2 or 1168 or 2011 or 2015))
+            Check(false, "解除显示器 ICC 关联");
+    }
+
+    private void RestoreAssociation(string key)
+    {
+        var prior = previous?.DeviceKey == key ? previous : null;
+        string? active = EffectiveDefault(key);
+        bool wasDefault = IsZDeckProfile(active);
+        Disassociate(key, wasDefault ? active! : ProfileFileName);
+        if (prior != null)
+        {
+            if (wasDefault && prior.UserDefault is { } old)
+            {
+                if (IsZDeckProfile(old)) Disassociate(key, old);
+                else Check(WcsSetDefaultColorProfile(ScopeCurrentUser, key, ColorProfileTypeIcc, ColorProfileSubtypeNone, 0, old), "还原默认 ICC");
+            }
+            if (!prior.PerUser) Check(WcsSetUsePerUserProfiles(key, ClassMonitor, false), "还原系统色彩配置");
+        }
+        if (IsZDeckProfile(EffectiveDefault(key))) throw new PanelException("MHC2_VERIFY_FAILED", "Windows 仍在使用 Z-Deck ICC。");
+        if (prior != null) previous = null;
     }
 
     private static string? ResolveMonitorDeviceKey(string? gdiDeviceName)
@@ -238,23 +297,23 @@ internal sealed class Mhc2ProfileService : IDisposable
         if (!OperatingSystem.IsWindows()) return null;
         string dev = string.IsNullOrWhiteSpace(gdiDeviceName) ? @"\\.\DISPLAY1" : gdiDeviceName;
         var dd = new DisplayDevice { Cb = (uint)Marshal.SizeOf<DisplayDevice>() };
-        // EDD_GET_DEVICE_INTERFACE_NAME (1) returns \\?\DISPLAY#SKG2513#...#{guid}, which WCS accepts directly.
-        if (EnumDisplayDevices(dev, 0, ref dd, 1) && !string.IsNullOrWhiteSpace(dd.DeviceId))
-            return dd.DeviceId;
-        if (EnumDisplayDevices(dev, 0, ref dd, 0) && !string.IsNullOrWhiteSpace(dd.DeviceKey))
-            return dd.DeviceKey;
+        // WCS per-user scope needs the monitor's class registry key. The PnP interface path
+        // can accept an association yet fail to select it for the actual display (Win32 87).
+        for (uint index = 0; EnumDisplayDevices(dev, index, ref dd, 0); index++)
+            if ((dd.StateFlags & 1) != 0 && dd.DeviceId.Contains(@"MONITOR\SKG2513", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(dd.DeviceKey)) return dd.DeviceKey;
         return null;
     }
 
     private static byte[] BuildMhc2Tag(double[,] m, double minNits, double maxNits)
     {
-        // Header (36B) + 3x4 Matrix (48B) + 3 x (sf32 header 8B + 2 entries 8B = 16B) = 132 bytes
-        const int lutSize = 2;
+        // Stage 3b receives encoded SDR. Compensate the nominal panel power law for the sRGB toe.
+        const int lutSize = 256;
         const int matrixOff = 36;
-        const int rLutOff = matrixOff + 48; // 84
-        const int gLutOff = rLutOff + 8 + lutSize * 4; // 100
-        const int bLutOff = gLutOff + 8 + lutSize * 4; // 116
-        var buf = new byte[bLutOff + 8 + lutSize * 4]; // 132
+        const int rLutOff = matrixOff + 48;
+        const int gLutOff = rLutOff + 8 + lutSize * 4;
+        const int bLutOff = gLutOff + 8 + lutSize * 4;
+        var buf = new byte[bLutOff + 8 + lutSize * 4];
 
         WriteAscii(buf, 0, "MHC2");
         WriteU32(buf, 4, 0);
@@ -279,8 +338,12 @@ internal sealed class Mhc2ProfileService : IDisposable
         {
             WriteAscii(buf, off, "sf32");
             WriteU32(buf, off + 4, 0);
-            WriteS15Fixed16(buf, off + 8, 0.0);
-            WriteS15Fixed16(buf, off + 12, 1.0);
+            for (int i = 0; i < lutSize; i++)
+            {
+                double code = i / (lutSize - 1.0);
+                double linear = code <= 0.04045 ? code / 12.92 : Math.Pow((code + 0.055) / 1.055, 2.4);
+                WriteS15Fixed16(buf, off + 8 + 4 * i, Math.Pow(linear, 1 / 2.2));
+            }
         }
         return buf;
     }
@@ -307,6 +370,15 @@ internal sealed class Mhc2ProfileService : IDisposable
         WriteS15Fixed16(buf, 12, y);
         WriteS15Fixed16(buf, 16, z);
         return buf;
+    }
+
+    private static byte[] BuildAdaptationTag()
+    {
+        var matrix = BuildBradford(XyToXyz(0.3127, 0.3290), [0.9642, 1.0, 0.8249]);
+        var data = new byte[44];
+        WriteAscii(data, 0, "sf32");
+        for (int i = 0; i < 9; i++) WriteS15Fixed16(data, 8 + 4 * i, matrix[i / 3, i % 3]);
+        return data;
     }
 
     private static byte[] BuildSrgbParaTag()
@@ -408,7 +480,7 @@ internal sealed class Mhc2ProfileService : IDisposable
     private const uint ScopeCurrentUser = 1;
     private const uint ClassMonitor = 0x6D6E7472; // 'mntr'
     private const int ColorProfileTypeIcc = 0;
-    private const int ColorProfileSubtypeNone = 2;
+    private const int ColorProfileSubtypeNone = 4; // CPST_NONE, device default ICC (SDR)
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct DisplayDevice
@@ -429,6 +501,12 @@ internal sealed class Mhc2ProfileService : IDisposable
 
     [DllImport("mscms.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool WcsSetUsePerUserProfiles(string deviceName, uint deviceClass, bool usePerUserProfiles);
+
+    [DllImport("mscms.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    private static extern bool WcsGetUsePerUserProfiles(string deviceName, uint deviceClass, out bool perUser);
+
+    [DllImport("mscms.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    private static extern bool WcsGetDefaultColorProfile(uint scope, string deviceName, int type, int subtype, uint id, uint bytes, StringBuilder name);
 
     [DllImport("mscms.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool WcsAssociateColorProfileWithDevice(uint scope, string profileName, string deviceName);

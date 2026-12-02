@@ -1,0 +1,99 @@
+[
+  {
+    "revision": 5, "id": "builtin-cs2-official", "name": "Z-CS2 职业浓彩", "gameTag": "CS2", "slot": "gamer1",
+    "description": "对标 NiKo / sh1ro + XL2586X FPS1 实战浓彩（对应物理玩家1）：Gamma 2.4 彻底撕掉 TN 灰雾 + 对比度 58 + 亮度 90 + 暗部 55 + 锐度 8，六轴高饱和 (R92/B95/Y78) 浓烈不发灰，兼容 OSD DAC 80–100。",
+    "settings": {
+      "displayMode": 1, "colorSpace": 0, "brightness": 90, "contrast": 58, "blackEqualizer": 55, "sharpness": 8,
+      "gamma": 4, "colorTemp": 5, "colorTempRed": 48, "colorTempGreen": 48, "colorTempBlue": 50,
+      "overdrive": 3, "mprt": false, "adaptiveSync": false, "blueLightFilter": 0, "dcr": false,
+      "sixAxisHue": { "red": 50, "yellow": 50, "green": 50, "cyan": 50, "blue": 50, "magenta": 50 },
+      "sixAxisSaturation": { "red": 92, "yellow": 78, "green": 84, "cyan": 86, "blue": 95, "magenta": 90 }
+    }
+  },
+  {
+    "revision": 5, "id": "builtin-cs2-vivid", "name": "Z-CS2 极致艳丽", "gameTag": "CS2", "slot": "gamer2",
+    "description": "对标 ZywOo / m0NESY (Color Vibrance 20 满血艳丽强索敌，对应物理玩家2)：Gamma 2.4 锁黑去雾 + 对比度 60 + 亮度 95 + 暗部 65 + 锐度 8，六轴近满饱和 (R100/B100/M98/Y90) 极强人物剥离，兼容 OSD DAC 80–100。",
+    "settings": {
+      "displayMode": 2, "colorSpace": 0, "brightness": 95, "contrast": 60, "blackEqualizer": 65, "sharpness": 8,
+      "gamma": 4, "colorTemp": 5, "colorTempRed": 50, "colorTempGreen": 48, "colorTempBlue": 48,
+      "overdrive": 3, "mprt": false, "adaptiveSync": false, "blueLightFilter": 0, "dcr": false,
+      "sixAxisHue": { "red": 52, "yellow": 51, "green": 50, "cyan": 50, "blue": 50, "magenta": 52 },
+      "sixAxisSaturation": { "red": 100, "yellow": 90, "green": 92, "cyan": 94, "blue": 100, "magenta": 98 }
+    }
+  },
+  {
+    "revision": 5, "id": "builtin-cs2-crisp", "name": "Z-CS2 锐利深黑", "gameTag": "CS2", "slot": "gamer3",
+    "description": "对标 donk / ropz 极高对比锋利枪法流（对应物理玩家3）：Gamma 2.4 + 对比度 64 + 亮度 92 + 暗部 45 + 锐度 9，压绿冰透冷白 R48/G46/B50，高红蓝 (R94/B96) 强压发灰感，头线与准星反差极强。",
+    "settings": {
+      "displayMode": 3, "colorSpace": 0, "brightness": 92, "contrast": 64, "blackEqualizer": 45, "sharpness": 9,
+      "gamma": 4, "colorTemp": 5, "colorTempRed": 48, "colorTempGreen": 46, "colorTempBlue": 50,
+      "overdrive": 3, "mprt": false, "adaptiveSync": false, "blueLightFilter": 0, "dcr": false,
+      "sixAxisHue": { "red": 50, "yellow": 50, "green": 50, "cyan": 50, "blue": 50, "magenta": 50 },
+      "sixAxisSaturation": { "red": 94, "yellow": 72, "green": 78, "cyan": 84, "blue": 96, "magenta": 88 }
+    }
+  },
+  {
+    "revision": 5, "id": "builtin-desktop", "name": "桌面日常 · 清透标准", "gameTag": "Desktop", "slot": null,
+    "description": "正常日间办公与浏览调校：亮度 76 + Gamma 2.4 去雾 + 对比度 54 + 暗部 45 + 锐度 6，清透自然白 R50/G49/B49，六轴温和补彩 (60–66) 消除雾面 TN 灰淡感，不切模式与 VRR。",
+    "settings": {
+      "colorSpace": 0, "brightness": 76, "contrast": 54, "blackEqualizer": 45, "sharpness": 6,
+      "gamma": 4, "colorTemp": 5, "colorTempRed": 50, "colorTempGreen": 49, "colorTempBlue": 49,
+      "overdrive": 2, "mprt": false, "blueLightFilter": 0, "dcr": false,
+      "sixAxisHue": { "red": 50, "yellow": 50, "green": 50, "cyan": 50, "blue": 50, "magenta": 50 },
+      "sixAxisSaturation": { "red": 64, "yellow": 60, "green": 60, "cyan": 62, "blue": 66, "magenta": 62 }
+    }
+  },
+  {
+    "revision": 5, "id": "builtin-val", "name": "VALORANT 鲜明索敌", "gameTag": "VALORANT", "slot": null,
+    "description": "定向拔高红/品红/黄描边分离度，适配 400Hz 动态清晰度与技能场景。",
+    "settings": {
+      "displayMode": 2, "colorSpace": 0, "brightness": 88, "contrast": 50, "blackEqualizer": 65, "sharpness": 7,
+      "gamma": 3, "colorTemp": 5, "colorTempRed": 50, "colorTempGreen": 48, "colorTempBlue": 48,
+      "overdrive": 3, "mprt": false, "adaptiveSync": false, "blueLightFilter": 0, "dcr": false,
+      "sixAxisHue": { "red": 50, "yellow": 50, "green": 50, "cyan": 50, "blue": 50, "magenta": 50 },
+      "sixAxisSaturation": { "red": 88, "yellow": 86, "green": 72, "cyan": 75, "blue": 84, "magenta": 92 }
+    }
+  },
+  {
+    "revision": 6, "id": "builtin-lab-cs2", "name": "Z-CS2 软硬协同 · 暗角索敌", "gameTag": "CS2", "slot": null,
+    "description": "用 Gamma 2.4 稳住中灰，托起暗角里的藏青轮廓。六轴压低沙黄，DVC 64 增强人物色差。首选 400 Hz；4:3 用 GPU 全屏拉伸。稳定 240 fps 时可试 QFT-240，另在实体 OSD 开 DAC 80–100。",
+    "settings": {
+      "colorSpace": 0, "brightness": 78, "contrast": 50, "blackEqualizer": 60, "sharpness": 7,
+      "gamma": 4, "colorTemp": 5, "colorTempRed": 50, "colorTempGreen": 48, "colorTempBlue": 48,
+      "blackLevelRed": 50, "blackLevelGreen": 49, "blackLevelBlue": 50,
+      "overdrive": 3, "mprt": false, "adaptiveSync": false, "blueLightFilter": 0, "dcr": false,
+      "sixAxisHue": { "red": 50, "yellow": 50, "green": 50, "cyan": 50, "blue": 50, "magenta": 50 },
+      "sixAxisSaturation": { "red": 68, "yellow": 46, "green": 54, "cyan": 58, "blue": 72, "magenta": 64 },
+      "gpuVibrance": 64, "gpuLut": { "enabled": true, "shadowLift": 12, "contrastCurve": 5, "gamma": 1 },
+      "desktopMhc2Srgb": false
+    }
+  },
+  {
+    "revision": 6, "id": "builtin-lab-srgb", "name": "桌面真 sRGB · D65 色域校正", "gameTag": "Desktop", "slot": null,
+    "description": "适合网页、照片与日间办公。Windows 用天池 EDID 原色和 Bradford 矩阵校正红、绿偏移，面板保持 Native。中性六轴、D65 参考增益和 Gamma 2.2 保留亮度与 OD 调节。",
+    "settings": {
+      "colorSpace": 0, "brightness": 18, "contrast": 50, "blackEqualizer": 50, "sharpness": 5,
+      "gamma": 3, "colorTemp": 5, "colorTempRed": 50, "colorTempGreen": 49, "colorTempBlue": 47,
+      "blackLevelRed": 50, "blackLevelGreen": 50, "blackLevelBlue": 50,
+      "overdrive": 2, "mprt": false, "blueLightFilter": 0, "dcr": false,
+      "sixAxisHue": { "red": 50, "yellow": 50, "green": 50, "cyan": 50, "blue": 50, "magenta": 50 },
+      "sixAxisSaturation": { "red": 50, "yellow": 50, "green": 50, "cyan": 50, "blue": 50, "magenta": 50 },
+      "gpuVibrance": 50, "gpuLut": { "enabled": false, "shadowLift": 0, "contrastCurve": 0, "gamma": 1 },
+      "desktopMhc2Srgb": true
+    }
+  },
+  {
+    "revision": 6, "id": "builtin-lab-cinema", "name": "深黑影院 · SDR 层次", "gameTag": "Cinema", "slot": null,
+    "description": "为暗室电影与剧情 3A 调校。较低背光压低漏光，Gamma 2.4 配合 S 曲线拉开暗景层次，保留两端灰阶。用 SDR 原生色域、OD 标准档；可沿用游戏的 VRR。",
+    "settings": {
+      "colorSpace": 0, "brightness": 24, "contrast": 51, "blackEqualizer": 50, "sharpness": 5,
+      "gamma": 4, "colorTemp": 5, "colorTempRed": 50, "colorTempGreen": 48, "colorTempBlue": 47,
+      "blackLevelRed": 49, "blackLevelGreen": 48, "blackLevelBlue": 49,
+      "overdrive": 2, "mprt": false, "blueLightFilter": 0, "dcr": false,
+      "sixAxisHue": { "red": 50, "yellow": 50, "green": 50, "cyan": 50, "blue": 50, "magenta": 50 },
+      "sixAxisSaturation": { "red": 50, "yellow": 50, "green": 49, "cyan": 50, "blue": 54, "magenta": 51 },
+      "gpuVibrance": 54, "gpuLut": { "enabled": true, "shadowLift": 3, "contrastCurve": 16, "gamma": 1 },
+      "desktopMhc2Srgb": false
+    }
+  }
+]

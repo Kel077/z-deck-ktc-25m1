@@ -3,7 +3,7 @@ import { useMonitor } from '../../store/MonitorContext';
 import {
   ASPECT_RATIO_OPTIONS, COLOR_SPACE_OPTIONS, COLOR_TEMP_OPTIONS, DEFAULT_DISPLAY_MODE_LABELS,
   FEATURE_LABELS_ZH, FEATURE_VCP_HEX, GAMMA_OPTIONS, OVERDRIVE_OPTIONS, SIX_AXIS_META,
-  type MonitorFeatures, type ProfileSnapshot,
+  type GpuLutConfig, type LinkHealthSnapshot, type MonitorFeatures, type ProfileSnapshot,
 } from '../../types/ipc';
 import { vibranceOf } from './HardwareControls';
 import { PROFILE_FIELDS } from './shareInput';
@@ -21,8 +21,12 @@ function format(key: ScalarKey, value: number | boolean | null, modes: Record<st
   return String(value);
 }
 
-function compareSnapshot(target: ProfileSnapshot, current: MonitorFeatures, modes: Record<string, string>) {
-  const rows: { key: string; label: string; hex?: string; current: string; target: string; changed: boolean }[] = [];
+function describeLut(lut: GpuLutConfig) {
+  return lut.enabled ? `提亮 ${lut.shadowLift ?? 0} / S ${lut.contrastCurve ?? 0} / γ${(lut.gamma ?? 1).toFixed(2)}` : 'Identity';
+}
+
+function compareSnapshot(target: ProfileSnapshot, current: MonitorFeatures, modes: Record<string, string>, health: LinkHealthSnapshot | null) {
+  const rows: { key: string; label: string; hex?: string; current: string; target: string; changed: boolean | null }[] = [];
   for (const key of scalarKeys) {
     const value = target[key];
     if (value == null) continue; // A missing/inactive User OD is not a requested register write.
@@ -39,14 +43,21 @@ function compareSnapshot(target: ProfileSnapshot, current: MonitorFeatures, mode
     }
   }
   if (target.gpuVibrance != null) {
-    rows.push({ key: 'gpuVibrance', label: 'NVIDIA 数字振动', hex: 'NVAPI', current: '显卡侧', target: String(target.gpuVibrance), changed: true });
+    const level = health?.nvidia.digitalVibrance;
+    rows.push({ key: 'gpuVibrance', label: 'NVIDIA 数字振动', hex: 'NVAPI', current: String(level ?? '—'),
+      target: String(target.gpuVibrance), changed: level == null ? null : level !== target.gpuVibrance });
   }
   if (target.desktopMhc2Srgb != null) {
-    rows.push({ key: 'desktopMhc2Srgb', label: '桌面真 sRGB (MHC2)', hex: 'WCS', current: '系统侧', target: target.desktopMhc2Srgb ? 'ON' : 'OFF', changed: true });
+    const enabled = health?.mhc2.available ? health.mhc2.enabled : null;
+    rows.push({ key: 'desktopMhc2Srgb', label: '桌面真 sRGB (MHC2)', hex: 'WCS', current: enabled == null ? '—' : enabled ? 'ON' : 'OFF',
+      target: target.desktopMhc2Srgb ? 'ON' : 'OFF', changed: enabled == null ? null : enabled !== target.desktopMhc2Srgb });
   }
-  if (target.gpuLut?.enabled) {
-    rows.push({ key: 'gpuLut', label: 'GPU 1D LUT 曲线', hex: 'GDI', current: '显卡侧',
-      target: `提亮 ${target.gpuLut.shadowLift} / S ${target.gpuLut.contrastCurve} / γ${target.gpuLut.gamma.toFixed(2)}`, changed: true });
+  if (target.gpuLut) {
+    const live = health?.gpuLut.available ? health.gpuLut : null;
+    const wanted = describeLut(target.gpuLut);
+    const before = live?.externallyOverridden ? '外部曲线' : live ? describeLut(live.config) : '—';
+    rows.push({ key: 'gpuLut', label: 'GPU 1D LUT 曲线', hex: 'GDI', current: before,
+      target: wanted, changed: live ? before !== wanted : null });
   }
   return rows.sort((a, b) => Number(b.changed) - Number(a.changed));
 }
@@ -69,10 +80,10 @@ export function countSnapshotDiff(target: ProfileSnapshot, current: MonitorFeatu
 }
 
 export function ProfileDiff({ settings }: { settings: ProfileSnapshot }) {
-  const { features, preferences, busyKeys, telemetry, monitor } = useMonitor();
+  const { features, preferences, busyKeys, telemetry, monitor, linkHealth } = useMonitor();
   const [onlyChanges, setOnlyChanges] = useState(false);
   if (!features || !monitor?.connected) return <p className="zd-empty">等待读取当前显示器参数</p>;
-  const rows = compareSnapshot(settings, features, { ...DEFAULT_DISPLAY_MODE_LABELS, ...preferences?.displayModeLabels });
+  const rows = compareSnapshot(settings, features, { ...DEFAULT_DISPLAY_MODE_LABELS, ...preferences?.displayModeLabels }, linkHealth);
   const changes = rows.filter(row => row.changed);
   const visible = onlyChanges ? changes : rows;
   return <div>
@@ -84,7 +95,7 @@ export function ProfileDiff({ settings }: { settings: ProfileSnapshot }) {
       <thead><tr><th>硬件参数</th><th>当前</th><th aria-label="方向" className="arrow"></th><th>目标</th></tr></thead>
       <tbody>{visible.map(row => <tr key={row.key} className={row.changed ? 'changed' : ''}>
         <td title={row.key + ' · ' + row.hex}>{row.label}</td><td>{row.current}</td>
-        <td className="arrow">{row.changed ? '→' : '='}</td><td>{row.target}</td>
+        <td className="arrow">{row.changed == null ? '·' : row.changed ? '→' : '='}</td><td>{row.target}</td>
       </tr>)}</tbody>
     </table></div> : <p className="zd-empty">{rows.length ? '当前硬件与此配置一致' : '配置未包含可比较的参数'}</p>}
   </div>;

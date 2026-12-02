@@ -59,7 +59,7 @@ internal static class Program
             try
             {
                 AppLogger.Info("App", $"Starting KtcZDeck args=[{string.Join(" ", args)}]");
-                var store = new ProfileStore(ProfileStore.DataFolder);
+                var store = new ProfileStore(ProfileStore.DataFolder, GlobalHotkeyService.DefaultBindings);
                 var controller = MonitorController.CreateInteractiveDefault();
                 controller.AutoReadCapabilities = false;
                 controller.IncludeRedundantTelemetryInSync = false;

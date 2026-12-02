@@ -864,3 +864,19 @@ input[type='checkbox'] { accent-color: var(--accent); width: 14px; height: 14px;
 @media (max-width: 1040px) {
   .zd-preset-grid { grid-template-columns: minmax(0, 1fr); }
 }
+.zd-engine-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.zd-engine-badges span {
+  padding: 2px 7px;
+  border: 1px solid #bcdad6;
+  border-radius: 5px;
+  background: #eff7f5;
+  color: #285d57;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}

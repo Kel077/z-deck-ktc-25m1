@@ -38,6 +38,39 @@ internal sealed class GpuLutService : IDisposable
     public GpuLutConfig CurrentConfig { get { lock (gate) return activeConfig; } }
     public int CurrentCircadianWarmth { get { lock (gate) return circadianWarmth; } }
 
+    public Action CaptureRollback(string device)
+    {
+        lock (gate)
+        {
+            var live = ReadRamp(device) ?? throw new PanelException("LUT_READ_FAILED", "无法备份当前 GPU Gamma Ramp。");
+            AppLogger.Info("GpuLut", $"Captured live preview ramp on {device}, maxDeviation={MaxDeviationFromIdentity(live)}");
+            var (config, warmth, expected, last) = (activeConfig, circadianWarmth, lastAppliedRamp, lastDevice);
+            return () =>
+            {
+                lock (gate)
+                {
+                    if (ReadRamp(device) is not { } current || !live.AsSpan().SequenceEqual(current))
+                    {
+                        if (!WriteRamp(device, live) || ReadRamp(device) is not { } restored || !live.AsSpan().SequenceEqual(restored))
+                            throw new PanelException("LUT_RESTORE_FAILED", "GPU 曲线未逐点还原。");
+                    }
+                    (activeConfig, circadianWarmth, lastAppliedRamp, lastDevice) = (config, warmth, expected, last);
+                }
+            };
+        }
+    }
+
+    // On the 25M1 the WCS loader replaced a verified GDI ramp 114 ms after disassociation.
+    // Keep the operation inside the session barrier until the delayed calibration load settles.
+    public static async Task VerifyAfterWcsChangeAsync(Action reconcile)
+    {
+        foreach (int delay in new[] { 160, 400, 850 })
+        {
+            await Task.Delay(delay);
+            reconcile();
+        }
+    }
+
     /// <summary>
     /// Computes a 768-entry (256 R + 256 G + 256 B) 16-bit GDI gamma ramp.
     /// Exposed as public static for deterministic unit testing.
@@ -90,17 +123,17 @@ internal sealed class GpuLutService : IDisposable
         return ramp;
     }
 
-    public GpuLutStatus Apply(string? gdiDeviceName, GpuLutConfig config)
+    public GpuLutStatus Apply(string? gdiDeviceName, GpuLutConfig config, int? warmth = null)
     {
         lock (gate)
         {
-            activeConfig = config with
+            var desired = config with
             {
                 ShadowLift = Math.Clamp(config.ShadowLift, 0, 30),
                 ContrastCurve = Math.Clamp(config.ContrastCurve, -20, 30),
                 Gamma = Math.Round(Math.Clamp(config.Gamma, 0.75, 1.35), 2)
             };
-            return ApplyCurrentLocked(gdiDeviceName);
+            return ApplyCurrentLocked(gdiDeviceName, desired, warmth ?? circadianWarmth);
         }
     }
 
@@ -108,8 +141,7 @@ internal sealed class GpuLutService : IDisposable
     {
         lock (gate)
         {
-            circadianWarmth = Math.Clamp(warmth, 0, 100);
-            return ApplyCurrentLocked(gdiDeviceName);
+            return ApplyCurrentLocked(gdiDeviceName, activeConfig, Math.Clamp(warmth, 0, 100));
         }
     }
 
@@ -117,9 +149,7 @@ internal sealed class GpuLutService : IDisposable
     {
         lock (gate)
         {
-            activeConfig = new GpuLutConfig();
-            if (resetWarmth) circadianWarmth = 0;
-            return ApplyCurrentLocked(gdiDeviceName);
+            return ApplyCurrentLocked(gdiDeviceName, new(), resetWarmth ? 0 : circadianWarmth);
         }
     }
 
@@ -133,26 +163,29 @@ internal sealed class GpuLutService : IDisposable
             var live = ReadRamp(dev);
             if (live == null) return new(false, activeConfig, circadianWarmth, 0, false);
             int maxDev = MaxDeviationFromIdentity(live);
-            bool overridden = false;
-            if (lastAppliedRamp != null && (!activeConfig.IsIdentity || circadianWarmth > 0))
-                overridden = MaxDiff(live, lastAppliedRamp) > 256;
+            bool overridden = lastAppliedRamp == null ? maxDev > 256 : MaxDiff(live, lastAppliedRamp) > 256;
             return new(true, activeConfig, circadianWarmth, maxDev, overridden);
         }
     }
 
-    private GpuLutStatus ApplyCurrentLocked(string? gdiDeviceName)
+    private GpuLutStatus ApplyCurrentLocked(string? gdiDeviceName, GpuLutConfig config, int warmth)
     {
         if (!OperatingSystem.IsWindows())
             return new(false, activeConfig, circadianWarmth, 0, false);
 
         string dev = ResolveDevice(gdiDeviceName);
+        var ramp = BuildRamp(config, warmth);
+        var live = ReadRamp(dev);
+        if (live == null || MaxDiff(live, ramp) > 0)
+        {
+            if (!WriteRamp(dev, ramp) || (live = ReadRamp(dev)) == null || MaxDiff(live, ramp) > 256)
+                throw new PanelException("LUT_VERIFY_FAILED", $"GPU 曲线写入或回读失败（{dev}）。");
+        }
         lastDevice = dev;
-        var ramp = BuildRamp(activeConfig, circadianWarmth);
-        bool ok = WriteRamp(dev, ramp);
-        if (ok) lastAppliedRamp = ramp;
-        else AppLogger.Warn("GpuLut", $"SetDeviceGammaRamp rejected on {dev} (config={activeConfig}, warmth={circadianWarmth})");
-        int maxDev = MaxDeviationFromIdentity(ramp);
-        return new(ok, activeConfig, circadianWarmth, maxDev, false);
+        lastAppliedRamp = ramp;
+        activeConfig = config;
+        circadianWarmth = warmth;
+        return new(true, activeConfig, circadianWarmth, MaxDeviationFromIdentity(live), false);
     }
 
     private string ResolveDevice(string? gdiDeviceName) =>

@@ -4,21 +4,30 @@ using KtcZowiePanel.Core.Models;
 
 namespace KtcZowiePanel.App;
 
-internal sealed class HardwareSession(IMonitorController monitor, ProfileStore store)
+internal interface IProfileGpu
+{
+    Func<Task> CaptureGpuRollback();
+    Task<List<ProfileMismatch>> ApplyProfileGpuExtensions(ProfileGpuExtensions extensions, bool isGameContext);
+}
+
+internal sealed class HardwareSession(IMonitorController monitor, ProfileStore store, IProfileGpu gpu)
 {
     // Normal slider writes may reach the Core coalescer together. A snapshot operation is a barrier:
     // it waits for earlier edits and holds all later edits until capture, apply or rollback finishes.
     private readonly object gate = new();
     private readonly HashSet<Task> edits = [];
     private Task barrier = Task.CompletedTask;
-    private (string MonitorId, ProfileSnapshot Snapshot, string? ActiveId, string Label)? rollback;
-    public bool PreviewActive => rollback.HasValue;
+    private sealed record Preview(string MonitorId, ProfileSnapshot Snapshot, string? ActiveId, string Label,
+        Func<Task> RestoreGpu, (bool Red, bool Green, bool Blue) OwnedBlack);
+    private Preview? rollback;
+    private (bool Red, bool Green, bool Blue) ownedBlack;
+    public bool PreviewActive => rollback != null;
     public string? PreviewLabel => rollback?.Label;
     public event Action<bool, string?>? PreviewChanged;
 
     private void ClearRollback()
     {
-        if (!rollback.HasValue) return;
+        if (rollback == null) return;
         rollback = null;
         PreviewChanged?.Invoke(false, null);
     }
@@ -57,7 +66,7 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
 
     public Task<DisplayProfile> CaptureAsync(string name, string? tag, bool hasSlot, string? slot, string? overwriteId,
         CancellationToken ct, bool? includeDisplayMode = null, bool? includeAspectAndVrr = null,
-        ProfileGpuExtensions? gpuExt = null) =>
+        Func<ProfileGpuExtensions>? captureGpu = null) =>
         Run(async () =>
         {
             if (string.IsNullOrWhiteSpace(name)) throw PanelException.Invalid("请输入配置名称。");
@@ -78,15 +87,16 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
                 snapshot.AdaptiveSync = null;
             }
             // Preserve previous GPU extensions on overwrite unless new ones were explicitly provided.
-            var effectiveGpu = gpuExt ?? (old != null ? ProfileCodec.ExtractGpuExtensions(old.Settings) : null);
+            var effectiveGpu = captureGpu?.Invoke() ?? (old != null ? ProfileCodec.ExtractGpuExtensions(old.Settings) : null);
             var now = DateTimeOffset.UtcNow;
-            ClearRollback();
-            return store.Save(new DisplayProfile
+            var saved = store.Save(new DisplayProfile
             {
                 Id = old?.Id ?? Guid.NewGuid().ToString("N"), Name = name, GameTag = tag ?? old?.GameTag,
                 Slot = effectiveSlot, Author = old?.Author, Description = old?.Description,
                 CreatedAt = old?.CreatedAt ?? now, UpdatedAt = now, Settings = ProfileCodec.FromHardware(snapshot, effectiveGpu)
             }, activate: true);
+            ClearRollback();
+            return saved;
         }, exclusive: true, ct);
 
     private async Task<(string, ProfileSnapshot)> ReadSnapshotAsync(CancellationToken ct)
@@ -112,20 +122,60 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
     public Task<T> Write<T>(Func<Task<T>> operation, bool exclusive = false, CancellationToken ct = default) =>
         Run(() => { RequireKtc(); return operation(); }, exclusive, ct);
 
-    public Task<ApplySnapshotResult> ApplyAsync(string id, CancellationToken ct, Func<bool>? currentGame = null) =>
+    public void ResumeBlackOwnership(DisplayProfile profile)
+    {
+        var s = ProfileCodec.Snapshot(profile.Settings);
+        var live = monitor.CurrentFeatures;
+        static bool Matches(int? value, int actual) => value.HasValue && value != 50 && value == actual;
+        ownedBlack = (Matches(s.BlackLevelRed, live.BlackLevelRed), Matches(s.BlackLevelGreen, live.BlackLevelGreen),
+            Matches(s.BlackLevelBlue, live.BlackLevelBlue));
+    }
+
+    // Claim each channel before writing: cancellation can arrive after a SET but before VERIFY.
+    // Only release ownership once a neutral write has actually read back successfully.
+    private ProfileSnapshot PrepareSnapshot(JsonElement settings)
+    {
+        var s = ProfileCodec.Snapshot(settings);
+        if (ownedBlack.Red) s.BlackLevelRed ??= 50;
+        if (ownedBlack.Green) s.BlackLevelGreen ??= 50;
+        if (ownedBlack.Blue) s.BlackLevelBlue ??= 50;
+        ownedBlack.Red |= s.BlackLevelRed is not (null or 50);
+        ownedBlack.Green |= s.BlackLevelGreen is not (null or 50);
+        ownedBlack.Blue |= s.BlackLevelBlue is not (null or 50);
+        return s;
+    }
+
+    private void AcceptBlackReadback(ProfileSnapshot s, ApplySnapshotResult result)
+    {
+        bool Released(int? target, string key) => target == 50 && !result.Mismatches.Any(m => m.Key == key);
+        if (Released(s.BlackLevelRed, "blackLevelRed")) ownedBlack.Red = false;
+        if (Released(s.BlackLevelGreen, "blackLevelGreen")) ownedBlack.Green = false;
+        if (Released(s.BlackLevelBlue, "blackLevelBlue")) ownedBlack.Blue = false;
+    }
+
+    internal static bool IsGameProfile(string? tag, string? slot) =>
+        !string.IsNullOrWhiteSpace(tag) ? !string.Equals(tag, "Desktop", StringComparison.OrdinalIgnoreCase) : slot != null;
+
+    public Task<ApplySnapshotResult> ApplyAsync(string id, CancellationToken ct, Func<bool>? currentGame = null,
+        bool? gameContext = null, Action? beforeDdc = null) =>
         Write(async () =>
         {
             if (currentGame != null && !currentGame()) throw new OperationCanceledException();
             if (currentGame != null && PreviewActive) throw new PanelException("PREVIEW_ACTIVE", "正在预览，已暂缓自动切换。");
             var profile = store.Get(id);
-            var snapshot = ProfileCodec.Snapshot(profile.Settings);
+            beforeDdc?.Invoke();
+            var snapshot = PrepareSnapshot(profile.Settings);
             long beforeLogId = monitor.GetRecentLogs(1).LastOrDefault()?.Id ?? 0;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var result = await monitor.ApplySnapshotAsync(snapshot, "profile_apply", ct);
+            AcceptBlackReadback(snapshot, result);
+            if (currentGame != null && !currentGame()) throw new OperationCanceledException();
+            result.Mismatches.AddRange(await gpu.ApplyProfileGpuExtensions(ProfileCodec.ExtractGpuExtensions(profile.Settings),
+                gameContext ?? IsGameProfile(profile.GameTag, profile.Slot)));
             sw.Stop();
             LogApplySummary("Profile", $"'{profile.Name}' ({id})", sw.ElapsedMilliseconds, beforeLogId, result.Mismatches.Count);
-            if (currentGame == null) ClearRollback();
             store.SetActive(store.Profiles.Any(p => p.Id == id) ? id : null);
+            if (currentGame == null) ClearRollback();
             return result;
         }, exclusive: true, ct);
 
@@ -135,13 +185,15 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
             if (PreviewActive) throw new PanelException("PREVIEW_ACTIVE", "正在预览，已暂缓同步物理槽位。");
             if (monitor.CurrentFeatures.DisplayMode != expectedDisplayMode) throw new OperationCanceledException();
             var profile = store.Get(id);
-            var snapshot = ProfileCodec.Snapshot(profile.Settings);
+            var snapshot = PrepareSnapshot(profile.Settings);
             snapshot.DisplayMode = null; // Already switched by physical controller; avoid redundant 0xDC reset.
             long beforeLogId = monitor.GetRecentLogs(1).LastOrDefault()?.Id ?? 0;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var result = monitor is MonitorController concrete
                 ? await concrete.ApplySnapshotAsync(snapshot, "profile_apply", expectedDisplayMode, ct)
                 : await monitor.ApplySnapshotAsync(snapshot, "profile_apply", ct);
+            AcceptBlackReadback(snapshot, result);
+            result.Mismatches.AddRange(await gpu.ApplyProfileGpuExtensions(ProfileCodec.ExtractGpuExtensions(profile.Settings), IsGameProfile(profile.GameTag, profile.Slot)));
             sw.Stop();
             LogApplySummary("PhysicalSync", $"slot #{expectedDisplayMode} -> '{profile.Name}'", sw.ElapsedMilliseconds, beforeLogId, result.Mismatches.Count);
             store.SetActive(store.Profiles.Any(p => p.Id == id) ? id : null);
@@ -158,9 +210,9 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
         AppLogger.Info(category, $"Applied {target} in {elapsedMs}ms (gets={gets}, sets={sets}, verifies={verifies}, fails={fails}, mismatches={mismatches})");
     }
 
-    public Task<MonitorFeatures> PreviewAsync(JsonElement settings, CancellationToken ct, string? label = null)
+    public Task<MonitorFeatures> PreviewAsync(JsonElement settings, CancellationToken ct, string? label = null, bool gameContext = false)
     {
-        var snapshot = ProfileCodec.Snapshot(settings);
+        ProfileCodec.ValidateSettings(settings);
         return Run(async () =>
         {
             bool first = rollback == null;
@@ -168,24 +220,29 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
             if (first)
             {
                 var (id, original) = await ReadSnapshotAsync(ct);
-                rollback = (id, original, store.ActiveProfileId, effectiveLabel);
+                rollback = new(id, original, store.ActiveProfileId, effectiveLabel, gpu.CaptureGpuRollback(), ownedBlack);
             }
             else
             {
-                rollback = rollback!.Value with { Label = effectiveLabel };
+                rollback = rollback! with { Label = effectiveLabel };
             }
             CheckPreviewMonitor();
             try
             {
-                var features = (await monitor.ApplySnapshotAsync(snapshot, "profile_apply", ct)).Features;
+                var snapshot = PrepareSnapshot(settings);
+                var result = await monitor.ApplySnapshotAsync(snapshot, "profile_apply", ct);
+                AcceptBlackReadback(snapshot, result);
+                result.Mismatches.AddRange(await gpu.ApplyProfileGpuExtensions(ProfileCodec.ExtractGpuExtensions(settings), gameContext));
+                if (result.Mismatches.Count > 0)
+                    throw new PanelException("PREVIEW_MISMATCH", "预览未通过核验：" + string.Join("、", result.Mismatches.Select(m => m.Key)));
                 PreviewChanged?.Invoke(true, effectiveLabel);
-                return features;
+                return result.Features;
             }
-            catch when (first && !ct.IsCancellationRequested)
+            catch when (!ct.IsCancellationRequested)
             {
-                // A transport error can follow a partial write. Recover before answering the first preview request.
+                // A failed first or replacement preview may have partially written both pipelines.
                 try { await RestorePreviewAsync(ct); }
-                catch { ClearRollback(); }
+                catch { PreviewChanged?.Invoke(true, effectiveLabel); }
                 throw;
             }
         }, exclusive: true, ct);
@@ -198,7 +255,12 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
             return Task.FromResult(monitor.CurrentFeatures);
         }, exclusive: true, ct);
 
-    public void DiscardPreview() => ClearRollback();
+    // A physical mode switch or a reset invalidates the DDC rollback point. Release only preview GPU changes.
+    public async Task DiscardForHardwareChangeAsync()
+    {
+        if (rollback is { } original) await original.RestoreGpu();
+        ClearRollback();
+    }
 
     private void CheckPreviewMonitor()
     {
@@ -214,10 +276,13 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
     {
         if (rollback is not { } original) return monitor.CurrentFeatures;
         CheckPreviewMonitor();
-        var restored = await monitor.ApplySnapshotAsync(original.Snapshot, "profile_apply", ct);
+        ApplySnapshotResult restored;
+        try { restored = await monitor.ApplySnapshotAsync(original.Snapshot, "profile_apply", ct); }
+        finally { await original.RestoreGpu(); }
         if (restored.Mismatches.Count > 0)
             throw new PanelException("LOCKED_BY_HARDWARE", "硬件未还原以下项目，已保留回滚点：" +
                 string.Join("、", restored.Mismatches.Select(item => item.Key)));
+        ownedBlack = original.OwnedBlack;
         store.SetActive(store.Profiles.Any(p => p.Id == original.ActiveId) ? original.ActiveId : null);
         ClearRollback();
         return restored.Features;

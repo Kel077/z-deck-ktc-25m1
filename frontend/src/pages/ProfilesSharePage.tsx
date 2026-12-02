@@ -1,11 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, Check, Copy, Download, Eye, FileDown, Link2Off, Pencil, Play, RotateCcw, Share2, Trash2 } from 'lucide-react';
 import { useMonitor } from '../store/MonitorContext';
-import type { DisplayProfile, ProfileSlot } from '../types/ipc';
+import type { DisplayProfile, ProfileSlot, ProfileSnapshot } from '../types/ipc';
 import { Card } from '../components/controls/Card';
 import { CaptureProfileDialog } from '../components/widgets/CaptureProfileModal';
 import { GAMER_SLOTS, PageHeading, PanelDialog, SlotSelect, slotName, usePanelAction } from '../components/widgets/PanelUI';
 import { ProfileDiff, ProfileMetrics } from '../components/widgets/ProfileDiff';
+
+function EngineBadges({ settings: s }: { settings: ProfileSnapshot }) {
+  const black = [s.blackLevelRed, s.blackLevelGreen, s.blackLevelBlue];
+  const lut = s.gpuLut;
+  const badges = [
+    s.desktopMhc2Srgb && ['MHC2 sRGB', 'Windows 色域矩阵与 sRGB 暗阶校正'],
+    s.gpuVibrance != null && s.gpuVibrance !== 50 && [`DVC ${s.gpuVibrance}`, 'NVIDIA Digital Vibrance（中性 50）'],
+    lut?.enabled && (lut.shadowLift || lut.contrastCurve || (lut.gamma ?? 1) !== 1) &&
+      ['GPU LUT', `暗部 +${lut.shadowLift ?? 0} · S ${lut.contrastCurve ?? 0} · γ ${lut.gamma ?? 1}`],
+    black.some(value => value != null && value !== 50) && ['黑电平', 'R / G / B  ' + black.map(value => value ?? '—').join(' / ')],
+  ].filter((badge): badge is string[] => Array.isArray(badge));
+  if (!badges.length) return null;
+  return <div className="zd-engine-badges" aria-label="已启用的实验引擎">{badges.map(([label, hint]) =>
+    <span key={label} title={hint}>{label}</span>)}</div>;
+}
 
 function ExportPanel({ profile }: { profile: DisplayProfile }) {
   const { exportProfileCode, pushToast } = useMonitor();
@@ -180,6 +195,7 @@ export function ProfilesSharePage() {
               {profile.isBuiltIn && <span className="zd-tag subtle">内置</span>}
               {profile.isBuiltIn && profile.userModified && <span className="zd-tag orange">已微调</span>}
             </div></div>
+          <EngineBadges settings={profile.settings} />
           {profile.description && <p className="zd-note">{profile.description}</p>}
           <div className="zd-actions" style={{ gap: 6 }}>
             <button type="button" className="zd-btn zd-small" disabled={busy || offline} onClick={() => { setSelectedId(profile.id); void run('应用配置', () => applyProfile(profile.id)); }}><Play />应用</button>

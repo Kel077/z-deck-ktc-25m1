@@ -12,5 +12,8 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" PrivateAssets="all" />
     <ProjectReference Include="../KtcZowiePanel.Core/KtcZowiePanel.Core.csproj" />
     <Using Include="Xunit" />
+    <!-- Exercise the production library and session on all hosts without loading WinForms. -->
+    <Compile Include="../KtcZowiePanel.App/AppLogger.cs;../KtcZowiePanel.App/CircadianService.cs;../KtcZowiePanel.App/GpuLutService.cs;../KtcZowiePanel.App/HardwareSession.cs;../KtcZowiePanel.App/Mhc2ProfileService.cs;../KtcZowiePanel.App/PanelModels.cs;../KtcZowiePanel.App/ProfileCodec.cs;../KtcZowiePanel.App/ProfileStore.cs" Link="App/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../shared/built-in-profiles.json" LogicalName="built-in-profiles.json" />
   </ItemGroup>
 </Project>

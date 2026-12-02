@@ -106,7 +106,7 @@ internal sealed class RpcRouter(IMonitorController monitor, ProfileStore store, 
             {
                 var features = await hardware.Write(async () =>
                 {
-                    hardware.DiscardPreview();
+                    await hardware.DiscardForHardwareChangeAsync();
                     return await monitor.ResetCurrentModeAsync(ct);
                 }, exclusive: true, ct);
                 return new { features };
@@ -116,7 +116,7 @@ internal sealed class RpcRouter(IMonitorController monitor, ProfileStore store, 
                 if (!Bool(p, "confirmed")) throw PanelException.Invalid("恢复出厂设置需要明确确认。");
                 var features = await hardware.Write(async () =>
                 {
-                    hardware.DiscardPreview();
+                    await hardware.DiscardForHardwareChangeAsync();
                     return await monitor.FactoryResetAsync(true, ct);
                 }, exclusive: true, ct);
                 return new { features };
@@ -148,9 +148,9 @@ internal sealed class RpcRouter(IMonitorController monitor, ProfileStore store, 
                 bool? includeMode = MaybeBool(p, "includeDisplayMode");
                 bool? includeAspectVrr = MaybeBool(p, "includeAspectAndVrr");
                 bool includeGpu = Bool(p, "includeGpuSettings", false);
-                var gpuExt = includeGpu ? window.CaptureCurrentGpuExtensions() : null;
                 var saved = await hardware.CaptureAsync(Text(p, "name"), MaybeText(p, "gameTag"), p.TryGetProperty("slot", out _),
-                    MaybeText(p, "slot"), MaybeText(p, "overwriteProfileId"), ct, includeMode, includeAspectVrr, gpuExt);
+                    MaybeText(p, "slot"), MaybeText(p, "overwriteProfileId"), ct, includeMode, includeAspectVrr,
+                    includeGpu ? window.CaptureCurrentGpuExtensions : null);
                 return new { store.Profiles, saved };
             }
             case "profiles.resetBuiltIn":
@@ -176,13 +176,13 @@ internal sealed class RpcRouter(IMonitorController monitor, ProfileStore store, 
                 return new
                 {
                     previewActive = true,
-                    features = await hardware.PreviewAsync(Required(p, "settings"), ct, MaybeText(p, "label"))
+                    features = await hardware.PreviewAsync(Required(p, "settings"), ct, MaybeText(p, "label"),
+                        HardwareSession.IsGameProfile(MaybeText(p, "gameTag"), MaybeText(p, "slot")))
                 };
             case "profiles.previewCommit":
                 return new { previewActive = false, features = await hardware.CommitPreviewAsync(ct) };
             case "profiles.previewDiscard":
-                hardware.DiscardPreview();
-                return new { previewActive = false, features = monitor.CurrentFeatures };
+                return new { previewActive = false, features = await hardware.CommitPreviewAsync(ct) };
             case "profiles.previewRevert":
             {
                 var features = await hardware.RevertAsync(ct);

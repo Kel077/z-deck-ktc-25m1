@@ -5,7 +5,7 @@ namespace KtcZowiePanel.App;
 
 internal sealed class ProfileStore
 {
-    private const int CurrentBuiltInVersion = 5;
+    private const int CurrentBuiltInVersion = 6;
     public static string DataFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KtcZDeck");
     private readonly string directory;
     private ProfileLibrary library;
@@ -16,7 +16,7 @@ internal sealed class ProfileStore
     public AppPreferences Preferences { get; private set; }
     public Dictionary<string, string> CapabilitiesCache { get; private set; }
 
-    public ProfileStore(string directory)
+    public ProfileStore(string directory, Func<HotkeyBinding[]> defaultHotkeys)
     {
         this.directory = directory;
         Directory.CreateDirectory(directory);
@@ -53,7 +53,7 @@ internal sealed class ProfileStore
             new("rule-cs2", "cs2.exe", null, "Counter-Strike 2", "builtin-cs2-official", true),
             new("rule-val", "VALORANT-Win64-Shipping.exe", null, "VALORANT", "builtin-val", true)
         ]);
-        Hotkeys = LoadOrCreate("hotkeys.json", GlobalHotkeyService.DefaultBindings);
+        Hotkeys = LoadOrCreate("hotkeys.json", defaultHotkeys);
         CapabilitiesCache = LoadOrCreate("capabilities.json", () => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
     }
 
@@ -110,7 +110,7 @@ internal sealed class ProfileStore
 
     private ProfileLibrary MigrateBuiltIns(ProfileLibrary existing)
     {
-        var fresh = BuiltIns().ToDictionary(p => p.Id, StringComparer.Ordinal);
+        var fresh = BuiltIns(existing.BuiltInVersion).ToDictionary(p => p.Id, StringComparer.Ordinal);
         var deleted = new HashSet<string>(existing.DeletedBuiltInIds ?? [], StringComparer.Ordinal);
         var merged = new List<DisplayProfile>(existing.Profiles.Length);
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -306,61 +306,18 @@ internal sealed class ProfileStore
         return value;
     }
 
-    private static DisplayProfile[] BuiltIns()
+    private sealed record BuiltInTemplate(int Revision, string Id, string Name, string GameTag, string? Slot,
+        string Description, JsonElement Settings);
+
+    internal static DisplayProfile[] BuiltIns(int newerThan = 0)
     {
+        using var stream = typeof(ProfileStore).Assembly.GetManifestResourceStream("built-in-profiles.json")!;
+        var templates = JsonSerializer.Deserialize<BuiltInTemplate[]>(stream, PanelJson.Wire)!;
         var now = DateTimeOffset.UtcNow;
-        DisplayProfile Make(string id, string name, string tag, string? slot, string description, object settings) => new()
+        return templates.Where(p => p.Revision > newerThan).Select(p => new DisplayProfile
         {
-            Id = id, Name = name, GameTag = tag, Slot = slot, IsBuiltIn = true, Author = "Z-DECK", Description = description,
-            CreatedAt = now, UpdatedAt = now, Settings = JsonSerializer.SerializeToElement(settings, PanelJson.Wire)
-        };
-        static object Axes(int r, int y, int g, int c, int b, int m) => new { red = r, yellow = y, green = g, cyan = c, blue = b, magenta = m };
-        return [
-            Make("builtin-cs2-official", "Z-CS2 职业浓彩", "CS2", "gamer1",
-                "对标 NiKo / sh1ro + XL2586X FPS1 实战浓彩（对应物理玩家1）：Gamma 2.4 彻底撕掉 TN 灰雾 + 对比度 58 + 亮度 90 + 暗部 55 + 锐度 8，六轴高饱和 (R92/B95/Y78) 浓烈不发灰，兼容 OSD DAC 80–100。",
-                new {
-                    displayMode = 1, colorSpace = 0, brightness = 90, contrast = 58, blackEqualizer = 55, sharpness = 8,
-                    gamma = 4, colorTemp = 5, colorTempRed = 48, colorTempGreen = 48, colorTempBlue = 50,
-                    overdrive = 3, mprt = false, adaptiveSync = false, blueLightFilter = 0, dcr = false,
-                    sixAxisHue = Axes(50, 50, 50, 50, 50, 50),
-                    sixAxisSaturation = Axes(92, 78, 84, 86, 95, 90)
-                }),
-            Make("builtin-cs2-vivid", "Z-CS2 极致艳丽", "CS2", "gamer2",
-                "对标 ZywOo / m0NESY (Color Vibrance 20 满血艳丽强索敌，对应物理玩家2)：Gamma 2.4 锁黑去雾 + 对比度 60 + 亮度 95 + 暗部 65 + 锐度 8，六轴近满饱和 (R100/B100/M98/Y90) 极强人物剥离，兼容 OSD DAC 80–100。",
-                new {
-                    displayMode = 2, colorSpace = 0, brightness = 95, contrast = 60, blackEqualizer = 65, sharpness = 8,
-                    gamma = 4, colorTemp = 5, colorTempRed = 50, colorTempGreen = 48, colorTempBlue = 48,
-                    overdrive = 3, mprt = false, adaptiveSync = false, blueLightFilter = 0, dcr = false,
-                    sixAxisHue = Axes(52, 51, 50, 50, 50, 52),
-                    sixAxisSaturation = Axes(100, 90, 92, 94, 100, 98)
-                }),
-            Make("builtin-cs2-crisp", "Z-CS2 锐利深黑", "CS2", "gamer3",
-                "对标 donk / ropz 极高对比锋利枪法流（对应物理玩家3）：Gamma 2.4 + 对比度 64 + 亮度 92 + 暗部 45 + 锐度 9，压绿冰透冷白 R48/G46/B50，高红蓝 (R94/B96) 强压发灰感，头线与准星反差极强。",
-                new {
-                    displayMode = 3, colorSpace = 0, brightness = 92, contrast = 64, blackEqualizer = 45, sharpness = 9,
-                    gamma = 4, colorTemp = 5, colorTempRed = 48, colorTempGreen = 46, colorTempBlue = 50,
-                    overdrive = 3, mprt = false, adaptiveSync = false, blueLightFilter = 0, dcr = false,
-                    sixAxisHue = Axes(50, 50, 50, 50, 50, 50),
-                    sixAxisSaturation = Axes(94, 72, 78, 84, 96, 88)
-                }),
-            Make("builtin-desktop", "桌面日常 · 清透标准", "Desktop", null,
-                "正常日间办公与浏览调校：亮度 76 + Gamma 2.4 去雾 + 对比度 54 + 暗部 45 + 锐度 6，清透自然白 R50/G49/B49，六轴温和补彩 (60–66) 消除雾面 TN 灰淡感，不切模式与 VRR。",
-                new {
-                    colorSpace = 0, brightness = 76, contrast = 54, blackEqualizer = 45, sharpness = 6,
-                    gamma = 4, colorTemp = 5, colorTempRed = 50, colorTempGreen = 49, colorTempBlue = 49,
-                    overdrive = 2, mprt = false, blueLightFilter = 0, dcr = false,
-                    sixAxisHue = Axes(50, 50, 50, 50, 50, 50),
-                    sixAxisSaturation = Axes(64, 60, 60, 62, 66, 62)
-                }),
-            Make("builtin-val", "VALORANT 鲜明索敌", "VALORANT", null,
-                "定向拔高红/品红/黄描边分离度，适配 400Hz 动态清晰度与技能场景。",
-                new {
-                    displayMode = 2, colorSpace = 0, brightness = 88, contrast = 50, blackEqualizer = 65, sharpness = 7,
-                    gamma = 3, colorTemp = 5, colorTempRed = 50, colorTempGreen = 48, colorTempBlue = 48,
-                    overdrive = 3, mprt = false, adaptiveSync = false, blueLightFilter = 0, dcr = false,
-                    sixAxisHue = Axes(50, 50, 50, 50, 50, 50),
-                    sixAxisSaturation = Axes(88, 86, 72, 75, 84, 92)
-                })
-        ];
+            Id = p.Id, Name = p.Name, GameTag = p.GameTag, Slot = p.Slot, Description = p.Description,
+            Author = "Z-DECK", IsBuiltIn = true, CreatedAt = now, UpdatedAt = now, Settings = p.Settings
+        }).ToArray();
     }
 }

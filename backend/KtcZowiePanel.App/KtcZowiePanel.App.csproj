@@ -25,6 +25,7 @@
     <ProjectReference Include="..\KtcZowiePanel.Core\KtcZowiePanel.Core.csproj" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <EmbeddedResource Include="Assets\KtcZDeck.ico" LogicalName="KtcZDeck.ico" />
+    <EmbeddedResource Include="../../shared/built-in-profiles.json" LogicalName="built-in-profiles.json" />
     <None Update="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- The WebView2 package adds its WPF wrapper to every desktop app, including WinForms. -->

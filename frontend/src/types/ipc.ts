@@ -472,7 +472,7 @@ export interface SetFeatureResult {
 
 export interface ApplyProfileResult {
   appliedId: string;
-  mismatches: Array<{ key: FeatureKey; expected: unknown; actual: unknown }>;
+  mismatches: Array<{ key: FeatureKey | 'gpuVibrance' | 'gpuLut' | 'desktopMhc2Srgb'; expected: unknown; actual: unknown }>;
   features: MonitorFeatures;
 }
 

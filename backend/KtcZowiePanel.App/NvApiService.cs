@@ -188,7 +188,8 @@ internal sealed class NvApiService : IDisposable
             var info = new DvcEx { Version = (uint)(Marshal.SizeOf<DvcEx>() | (1 << 16)), CurrentLevel = clamped };
             int rc = setFn(dispHandle, 0, ref info);
             if (rc != 0) throw new PanelException("NVAPI_ERROR", $"设置数字振动失败（{ErrorText(rc)}）。");
-            int actual = ReadDvcLocked().Current ?? clamped;
+            if (ReadDvcLocked().Current is not { } actual || actual != clamped)
+                throw new PanelException("NVAPI_VERIFY_FAILED", $"数字振动未读回目标值 {clamped}。");
             AppLogger.Info("NVAPI", $"Digital Vibrance -> {actual} (requested {clamped})");
             return actual;
         }
