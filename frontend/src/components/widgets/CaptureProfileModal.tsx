@@ -19,6 +19,7 @@ export function CaptureProfileDialog({ onClose, initialSlot = null, overwrite }:
     : (initialSlot !== null);
   const [includeDisplayMode, setIncludeDisplayMode] = useState(initialHasMode);
   const [includeAspectAndVrr, setIncludeAspectAndVrr] = useState(initialHasAspectVrr);
+  const [includeGpuSettings, setIncludeGpuSettings] = useState(Boolean(overwrite?.settings.gpuVibrance !== undefined || overwrite?.settings.gpuLut));
   const { busy, run, error } = usePanelAction();
   const occupying = slot && profiles.find(p => p.slot === slot && p.id !== targetId);
 
@@ -52,6 +53,7 @@ export function CaptureProfileDialog({ onClose, initialSlot = null, overwrite }:
           overwriteProfileId: targetId || undefined,
           includeDisplayMode,
           includeAspectAndVrr,
+          includeGpuSettings,
         });
         if (!saved) return;
         if (saved.slot !== slot) await assignProfileSlot(saved.id, slot);
@@ -75,6 +77,10 @@ export function CaptureProfileDialog({ onClose, initialSlot = null, overwrite }:
           <label className="zd-check">
             <input type="checkbox" checked={includeAspectAndVrr} onChange={e => setIncludeAspectAndVrr(e.target.checked)} />
             <span>同时记录画面比例与 Adaptive-Sync (VRR)</span>
+          </label>
+          <label className="zd-check">
+            <input type="checkbox" checked={includeGpuSettings} onChange={e => setIncludeGpuSettings(e.target.checked)} />
+            <span>同时记录当前 GPU 协同设置（数字振动 / LUT / 桌面 MHC2）</span>
           </label>
         </div>
         {occupying && <p className="zd-notice">{slotName(slot)} 当前绑定「{occupying.name}」，保存后将换绑到此配置。</p>}

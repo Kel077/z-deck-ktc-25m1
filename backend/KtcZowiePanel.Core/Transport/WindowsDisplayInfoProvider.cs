@@ -23,26 +23,48 @@ public sealed class WindowsDisplayInfoProvider : IDisplayInfoProvider
         string name = monitor.Description, pnp = PnpId(monitor.DeviceId);
         if (FindPath(monitor, pnp) is { } match)
         {
-            var (target, targetName, signal, width, height) = match;
+            var (target, targetName, targetMode, width, height) = match;
             if (!string.IsNullOrWhiteSpace(targetName.FriendlyName)) name = targetName.FriendlyName;
             if (!string.IsNullOrWhiteSpace(targetName.DevicePath)) pnp = PnpId(targetName.DevicePath);
-            identity.RefreshRateHz = RefreshRate(signal, target.RefreshRate, identity.RefreshRateHz);
+            identity.RefreshRateHz = RefreshRate(targetMode.VSyncFrequency, target.RefreshRate, identity.RefreshRateHz);
             if (identity.Width == 0) identity.Width = (int)width;
             if (identity.Height == 0) identity.Height = (int)height;
+            identity.TargetWidth = (int)(targetMode.ActiveWidth != 0 ? targetMode.ActiveWidth : width);
+            identity.TargetHeight = (int)(targetMode.ActiveHeight != 0 ? targetMode.ActiveHeight : height);
+            identity.PixelClockHz = (long)targetMode.PixelRate;
+            identity.HTotal = (int)targetMode.TotalWidth;
+            identity.VTotal = (int)targetMode.TotalHeight;
+            double hFreqHz = targetMode.HSyncFrequency.Hertz > 0
+                ? targetMode.HSyncFrequency.Hertz
+                : (targetMode.TotalWidth > 0 && targetMode.PixelRate > 0 ? (double)targetMode.PixelRate / targetMode.TotalWidth : 0);
+            if (hFreqHz > 0 && targetMode.TotalHeight > targetMode.ActiveHeight && targetMode.ActiveHeight > 0)
+                identity.VBlankUs = Math.Round((targetMode.TotalHeight - targetMode.ActiveHeight) / hFreqHz * 1_000_000.0, 1);
             identity.ConnectorType = Connector(target.OutputTechnology);
+            identity.ScalingMode = Scaling(target.Scaling);
             var color = new AdvancedColor { Header = Header.For<AdvancedColor>(9, target.Adapter, target.Id) };
             if (DisplayConfigGetDeviceInfo(ref color) == 0)
             {
+                identity.HdrSupported = (color.Flags & 1) != 0;
                 identity.WindowsHdrEnabled = (color.Flags & 2) != 0 && (color.Flags & 4) == 0;
+                if (color.BitsPerChannel != 0) identity.BitsPerChannel = (int)color.BitsPerChannel;
+                identity.ColorEncoding = EncodingName(color.Encoding);
                 if (identity.BitsPerPixel == 0 && color.BitsPerChannel != 0) identity.BitsPerPixel = (int)color.BitsPerChannel * 4;
             }
-            // Recent Windows 11 releases distinguish HDR (ActiveColorMode == 2) from wide-gamut SDR.
+            // Recent Windows 11 releases distinguish HDR (ActiveColorMode == 2) from wide-gamut SDR (ActiveColorMode == 1).
             var color2 = new AdvancedColor2 { Header = Header.For<AdvancedColor2>(15, target.Adapter, target.Id) };
             if (DisplayConfigGetDeviceInfo(ref color2) == 0)
             {
+                identity.HdrSupported = (color2.Flags & 0x10) != 0 || identity.HdrSupported;
+                identity.WcgSupported = (color2.Flags & 0x40) != 0;
+                identity.WcgActive = color2.ActiveColorMode == 1;
                 identity.WindowsHdrEnabled = color2.ActiveColorMode == 2;
+                if (color2.BitsPerChannel != 0) identity.BitsPerChannel = (int)color2.BitsPerChannel;
+                identity.ColorEncoding = EncodingName(color2.Encoding);
                 if (identity.BitsPerPixel == 0 && color2.BitsPerChannel != 0) identity.BitsPerPixel = (int)color2.BitsPerChannel * 4;
             }
+            var sdr = new SdrWhiteLevel { Header = Header.For<SdrWhiteLevel>(11, target.Adapter, target.Id) };
+            if (DisplayConfigGetDeviceInfo(ref sdr) == 0 && sdr.SdrWhiteLevelRaw > 0)
+                identity.SdrWhiteLevelNits = Math.Round(sdr.SdrWhiteLevelRaw / 1000.0 * 80.0, 1);
         }
         else if (!hasMode)
         {
@@ -81,7 +103,27 @@ public sealed class WindowsDisplayInfoProvider : IDisplayInfoProvider
     internal static double RefreshRate(Rational signal, Rational path, double fallback) =>
         signal.Hertz > 0 ? signal.Hertz : path.Hertz > 0 ? path.Hertz : fallback;
 
-    private static (Target, TargetName, Rational, uint, uint)? FindPath(DdcMonitor monitor, string pnp)
+    internal static string EncodingName(uint encoding) => encoding switch
+    {
+        0 => "RGB",
+        1 => "YCbCr444",
+        2 => "YCbCr422",
+        3 => "YCbCr420",
+        _ => "Unknown"
+    };
+
+    internal static string Scaling(uint scaling) => scaling switch
+    {
+        1 => "Identity",
+        2 => "Centered",
+        3 => "Stretched",
+        4 => "Aspect",
+        5 => "Custom",
+        128 => "Default",
+        _ => "Unknown"
+    };
+
+    private static (Target, TargetName, ModeInfo, uint, uint)? FindPath(DdcMonitor monitor, string pnp)
     {
         const uint activePaths = 2;
         for (int attempt = 0; attempt < 4; attempt++)
@@ -92,7 +134,7 @@ public sealed class WindowsDisplayInfoProvider : IDisplayInfoProvider
             int result = QueryDisplayConfig(activePaths, ref pc, paths, ref mc, modes, 0);
             if (result == 122) continue; // ERROR_INSUFFICIENT_BUFFER: topology changed between calls.
             if (result != 0) break;
-            var matches = new List<(Target, TargetName, Rational, uint, uint)>();
+            var matches = new List<(Target, TargetName, ModeInfo, uint, uint)>();
             for (int i = 0; i < pc; i++)
             {
                 var source = paths[i].Source;
@@ -108,7 +150,7 @@ public sealed class WindowsDisplayInfoProvider : IDisplayInfoProvider
                 var sourceMode = source.ModeIndex < mc && modes[source.ModeIndex].Type == 1 ? modes[source.ModeIndex] : default;
                 uint width = sourceMode.SourceWidth != 0 ? sourceMode.SourceWidth : targetMode.ActiveWidth;
                 uint height = sourceMode.SourceHeight != 0 ? sourceMode.SourceHeight : targetMode.ActiveHeight;
-                var match = (target, name, targetMode.VSyncFrequency, width, height);
+                var match = (target, name, targetMode, width, height);
                 if (pnp.Length > 0 && pnp.Equals(PnpId(name.DevicePath ?? ""), StringComparison.OrdinalIgnoreCase))
                     return match;
                 matches.Add(match);

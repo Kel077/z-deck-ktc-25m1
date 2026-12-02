@@ -40,6 +40,9 @@ public sealed record ProfileSnapshot
     public int? ColorTempRed { get; set; }
     public int? ColorTempGreen { get; set; }
     public int? ColorTempBlue { get; set; }
+    public int? BlackLevelRed { get; set; }
+    public int? BlackLevelGreen { get; set; }
+    public int? BlackLevelBlue { get; set; }
     public int? Gamma { get; set; }
     public int? ColorSpace { get; set; }
     public int? BlueLightFilter { get; set; }

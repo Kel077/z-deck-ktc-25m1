@@ -103,7 +103,24 @@ public sealed class Win32DdcTransport : IDdcTransport
         if (!Ktc25M1VcpMap.ByCode.TryGetValue(code, out var field) || !field.IsWritable)
             throw new ArgumentException($"VCP 0x{code:X2} 不在通用写入白名单。", nameof(code));
         field.Validate(value);
+        // KTC 25M1 firmware off-by-one workaround: writing 0xCB stores (value - 1), while mirror register 0x68 stores exact 0..5.
+        if (code == 0xCB)
+        {
+            if (value <= 5) WriteNative(monitor, 0x68, value);
+            else WriteNative(monitor, 0xCB, value + 1);
+            return;
+        }
         WriteNative(monitor, code, value);
+    }
+
+    public MonitorTimingReport? GetTimingReport(DdcMonitor monitor)
+    {
+        lock (_gate)
+        {
+            if (!MonitorNative.GetTimingReport(Resolve(monitor), out var r))
+                throw LastError();
+            return new MonitorTimingReport(checked((int)r.HorizontalFrequencyInHZ), checked((int)r.VerticalFrequencyInHZ), r.TimingStatusByte);
+        }
     }
 
     public void ResetCurrentMode(DdcMonitor monitor) => WriteNative(monitor, 0x0A, 1);

@@ -52,8 +52,18 @@ internal static class MonitorNative
     internal static extern bool GetCapabilitiesStringLength(nint monitor, out uint length);
     [DllImport("dxva2.dll", SetLastError = true)]
     internal static extern bool CapabilitiesRequestAndCapabilitiesReply(nint monitor, [Out] byte[] buffer, uint length);
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TimingReportNative
+    {
+        internal uint HorizontalFrequencyInHZ;
+        internal uint VerticalFrequencyInHZ;
+        internal byte TimingStatusByte;
+    }
+
     [DllImport("dxva2.dll", SetLastError = true)]
     internal static extern bool GetVCPFeatureAndVCPFeatureReply(nint monitor, byte code, out int type, out uint current, out uint max);
     [DllImport("dxva2.dll", SetLastError = true)]
     internal static extern bool SetVCPFeature(nint monitor, byte code, uint value);
+    [DllImport("dxva2.dll", SetLastError = true)]
+    internal static extern bool GetTimingReport(nint monitor, out TimingReportNative report);
 }

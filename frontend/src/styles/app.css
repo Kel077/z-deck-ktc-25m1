@@ -807,3 +807,60 @@ input[type='checkbox'] { accent-color: var(--accent); width: 14px; height: 14px;
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* ==========================================================================
+   Display Pro, QFT, Link Health & Circadian Extensions
+   ========================================================================== */
+.zd-nav-count.warn { background: rgba(245, 158, 11, 0.16); color: #b45309; }
+.zd-divider { height: 1px; background: var(--hairline); margin: 2px 0; }
+.zd-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+
+.zd-trial-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 14px; border-radius: 12px;
+  border: 1px solid rgba(10, 108, 235, 0.35);
+  background: linear-gradient(135deg, rgba(10, 108, 235, 0.1), rgba(50, 197, 255, 0.08));
+}
+.zd-metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.zd-metric-cell {
+  display: flex; flex-direction: column; gap: 3px; padding: 9px 11px; border-radius: 10px;
+  border: 1px solid var(--hairline); background: rgba(255, 255, 255, 0.56);
+}
+.zd-metric-cell span { font-size: 11px; color: var(--text-3); }
+.zd-metric-cell strong { font-size: 13px; font-weight: 600; color: var(--text-1); }
+
+.zd-health-row { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--hairline); font-size: 12px; }
+.zd-health-row p { margin: 2px 0 0; font-size: 11.5px; color: var(--text-2); }
+.zd-health-row.ok { background: rgba(34, 197, 94, 0.08); border-color: rgba(34, 197, 94, 0.24); }
+.zd-health-row.warn { background: rgba(245, 158, 11, 0.1); border-color: rgba(245, 158, 11, 0.28); }
+.zd-health-row.error { background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.3); }
+
+.zd-preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.zd-preset-btn {
+  display: flex; flex-direction: column; gap: 3px; padding: 9px 10px; border-radius: 10px;
+  border: 1px solid var(--hairline); background: rgba(255, 255, 255, 0.65); text-align: left;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.zd-preset-btn strong { font-size: 12px; font-weight: 600; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.zd-preset-btn > span { font-size: 11px; color: var(--text-3); }
+.zd-preset-btn .zd-tag { white-space: nowrap; flex: none; }
+.zd-preset-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.92); border-color: rgba(10, 108, 235, 0.35); }
+.zd-preset-btn.active { background: var(--accent-soft); border-color: rgba(10, 108, 235, 0.45); }
+
+.zd-qft-list { display: flex; flex-direction: column; gap: 7px; }
+.zd-qft-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 10px;
+  border: 1px solid var(--hairline); background: rgba(255, 255, 255, 0.62);
+}
+.zd-qft-card strong { font-size: 12.5px; font-weight: 600; color: var(--text-1); }
+.zd-qft-card.active { border-color: rgba(10, 108, 235, 0.5); background: var(--accent-soft); }
+.zd-qft-card.exp { border-color: rgba(245, 158, 11, 0.32); background: rgba(245, 158, 11, 0.05); }
+
+.zd-link-kv { display: flex; flex-direction: column; gap: 5px; margin: 2px 0 0; }
+.zd-link-kv > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 12px; }
+.zd-link-kv dt { color: var(--text-3); flex: none; }
+.zd-link-kv dd { margin: 0; color: var(--text-1); font-weight: 500; text-align: right; }
+
+@media (max-width: 1040px) {
+  .zd-preset-grid { grid-template-columns: minmax(0, 1fr); }
+}

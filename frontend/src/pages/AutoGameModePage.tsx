@@ -11,7 +11,21 @@ const games = [
   ['cs2.exe', 'Counter-Strike 2'], ['VALORANT-Win64-Shipping.exe', 'VALORANT'],
   ['r5apex.exe', 'Apex Legends'], ['Overwatch.exe', 'Overwatch'],
 ];
-type RuleFields = Pick<AutoGameRule, 'processName' | 'displayName' | 'profileId' | 'executablePath'>;
+const RULE_MODE_OPTIONS = [
+  { key: '', label: '不切换分辨率 / 刷新率', w: null, h: null, hz: null, stretch: false },
+  { key: '1920x1080@400', label: '1920×1080 @ 400 Hz（原生 16:9）', w: 1920, h: 1080, hz: 400, stretch: false },
+  { key: '1280x960@400s', label: '1280×960 @ 400 Hz（4:3 GPU 拉伸零黑屏）', w: 1280, h: 960, hz: 400, stretch: true },
+  { key: '1440x1080@400s', label: '1440×1080 @ 400 Hz（4:3 高清 GPU 拉伸）', w: 1440, h: 1080, hz: 400, stretch: true },
+  { key: '1152x864@400s', label: '1152×864 @ 400 Hz（4:3 GPU 拉伸）', w: 1152, h: 864, hz: 400, stretch: true },
+  { key: '1280x1024@400s', label: '1280×1024 @ 400 Hz（5:4 GPU 拉伸）', w: 1280, h: 1024, hz: 400, stretch: true },
+] as const;
+
+type RuleFields = Pick<AutoGameRule, 'processName' | 'displayName' | 'profileId' | 'executablePath' | 'targetWidth' | 'targetHeight' | 'targetRefreshHz' | 'gpuStretched'>;
+
+function modeKeyOf(r: Pick<AutoGameRule, 'targetWidth' | 'targetHeight' | 'targetRefreshHz' | 'gpuStretched'>): string {
+  if (!r.targetWidth || !r.targetHeight || !r.targetRefreshHz) return '';
+  return `${r.targetWidth}x${r.targetHeight}@${r.targetRefreshHz}${r.gpuStretched ? 's' : ''}`;
+}
 
 export function AutoGameModePage() {
   const { preferences, profiles, activeProfileId, autoGameRules, currentMatchedProcess, setAutoGameEnabled, saveAutoGameRule, deleteAutoGameRule } = useMonitor();
@@ -32,7 +46,16 @@ export function AutoGameModePage() {
   }
   function editRule(rule: AutoGameRule) {
     setEditingId(rule.id);
-    setFields({ processName: rule.processName, displayName: rule.displayName, executablePath: rule.executablePath, profileId: rule.profileId });
+    setFields({
+      processName: rule.processName,
+      displayName: rule.displayName,
+      executablePath: rule.executablePath,
+      profileId: rule.profileId,
+      targetWidth: rule.targetWidth ?? null,
+      targetHeight: rule.targetHeight ?? null,
+      targetRefreshHz: rule.targetRefreshHz ?? null,
+      gpuStretched: Boolean(rule.gpuStretched),
+    });
     setError(''); formInput.current?.focus();
   }
   function save(draft: RuleFields, existing?: AutoGameRule) {
@@ -78,7 +101,15 @@ export function AutoGameModePage() {
                 onChange={() => void run('更新规则', () => saveAutoGameRule({ ...rule, enabled: !rule.enabled }))} />
             </div>
             <div className="zd-between">
-              <span className="zd-rule-target min-w-0"><ArrowRight size={12} /><span className="truncate">{profiles.find(p => p.id === rule.profileId)?.name ?? '目标配置已移除'}</span></span>
+              <span className="zd-rule-target min-w-0">
+                <ArrowRight size={12} />
+                <span className="truncate">{profiles.find(p => p.id === rule.profileId)?.name ?? '目标配置已移除'}</span>
+                {rule.targetWidth && rule.targetHeight && (
+                  <span className="zd-tag blue" style={{ fontSize: 10, marginLeft: 4 }}>
+                    {rule.targetWidth}×{rule.targetHeight}@{rule.targetRefreshHz ?? 400}{rule.gpuStretched ? ' GPU拉伸' : ''}
+                  </span>
+                )}
+              </span>
               <div className="zd-actions shrink-0" style={{ gap: 4 }}>
                 <button type="button" className="zd-btn zd-small zd-icon" title="编辑规则" aria-label={'编辑 ' + rule.displayName} onClick={() => editRule(rule)}><Pencil /></button>
                 <button type="button" className="zd-btn zd-small zd-icon zd-danger" title="删除规则" aria-label={'删除 ' + rule.displayName} disabled={busy} onClick={() => void run('删除规则', async () => {
@@ -117,6 +148,15 @@ export function AutoGameModePage() {
             <datalist id="zd-game-examples">{games.map(([exe, game]) => <option value={exe} key={exe}>{game}</option>)}</datalist>
             <label className="zd-field">游戏显示名<input className="zd-input" value={fields.displayName} placeholder="Counter-Strike 2"
               onChange={e => setFields({ ...fields, displayName: e.target.value })} /></label>
+            <label className="zd-field">切入游戏时自动切换显示模式（可选）
+              <select className="zd-input zd-select" value={modeKeyOf(fields)}
+                onChange={e => {
+                  const opt = RULE_MODE_OPTIONS.find(o => o.key === e.target.value) ?? RULE_MODE_OPTIONS[0];
+                  setFields({ ...fields, targetWidth: opt.w, targetHeight: opt.h, targetRefreshHz: opt.hz, gpuStretched: opt.stretch });
+                }}>
+                {RULE_MODE_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
+              </select>
+            </label>
             {fields.executablePath && <p className="zd-note break-all" style={{ fontSize: 11 }}>匹配路径 · {fields.executablePath}</p>}
             {error && <p className="zd-notice" role="alert">{error}</p>}
             <div className="zd-actions"><button className="zd-btn zd-primary" disabled={busy || !profileId}><Plus />{editing ? '保存修改' : '添加规则'}</button>

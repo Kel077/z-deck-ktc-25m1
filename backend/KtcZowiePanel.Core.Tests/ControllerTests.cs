@@ -349,4 +349,67 @@ public class ControllerTests
         var midCalls = calls[firstSetIdx..(lastSetIdx + 1)];
         Assert.All(midCalls, c => Assert.Equal("SET", c.Op));
     }
+
+    [Fact]
+    public async Task BlackLevelRgbRegistersSupportReadWriteAndBatchApply()
+    {
+        await using var rig = await Rig.Open();
+        Assert.Equal(50, rig.Controller.CurrentFeatures.BlackLevelRed);
+        Assert.Equal(50, rig.Controller.CurrentFeatures.BlackLevelGreen);
+        Assert.Equal(50, rig.Controller.CurrentFeatures.BlackLevelBlue);
+
+        var res = await rig.Controller.ApplySnapshotAsync(new ProfileSnapshot
+        {
+            BlackLevelRed = 54,
+            BlackLevelGreen = 48,
+            BlackLevelBlue = 52
+        });
+
+        Assert.Empty(res.Mismatches);
+        Assert.Equal(54, rig.Controller.CurrentFeatures.BlackLevelRed);
+        Assert.Equal(48, rig.Controller.CurrentFeatures.BlackLevelGreen);
+        Assert.Equal(52, rig.Controller.CurrentFeatures.BlackLevelBlue);
+    }
+
+    [Fact]
+    public async Task TimingReportDecodesStatusFlagsAndFrequencies()
+    {
+        await using var rig = await Rig.Open();
+        rig.Device.TimingReportValue = new(44440, 39502, 0x03);
+        var stable = await rig.Controller.GetTimingReportAsync();
+        Assert.NotNull(stable);
+        Assert.True(stable.Value.Stable);
+        Assert.False(stable.Value.Unstable);
+        Assert.False(stable.Value.OutOfRange);
+        Assert.Equal(444.40, stable.Value.HorizontalKhz);
+        Assert.Equal(395.02, stable.Value.VerticalHz);
+
+        rig.Device.TimingReportValue = new(27270, 23837, 0x43);
+        var settling = await rig.Controller.GetTimingReportAsync();
+        Assert.True(settling!.Value.Unstable);
+        Assert.False(settling.Value.Stable);
+
+        rig.Device.TimingReportValue = new(50000, 40000, 0x83);
+        var oor = await rig.Controller.GetTimingReportAsync();
+        Assert.True(oor!.Value.OutOfRange);
+        Assert.False(oor.Value.Stable);
+    }
+
+    [Fact]
+    public async Task InvalidateFreshCacheForcesLiveReadAfterNvramReload()
+    {
+        var fastWithVerify = Rig.Fast with { VerifyMs = 1 };
+        await using var rig = await Rig.Open(timings: fastWithVerify);
+        rig.Controller.SetPollingMode("active");
+        await rig.Controller.SyncAllAsync();
+
+        // Simulate 25M1 reloading NVRAM brightness=90 behind our back after a refresh-rate switch.
+        rig.Device.Set(0x10, 90);
+        rig.Controller.InvalidateFreshCache();
+
+        var res = await rig.Controller.ApplySnapshotAsync(new ProfileSnapshot { Brightness = 80 });
+        Assert.Empty(res.Mismatches);
+        Assert.Equal(80, rig.Controller.CurrentFeatures.Brightness);
+        Assert.Contains(rig.Device.Calls, c => c.Op == "SET" && c.Code == 0x10 && c.Value == 80);
+    }
 }

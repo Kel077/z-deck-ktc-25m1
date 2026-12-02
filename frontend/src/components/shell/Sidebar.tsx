@@ -1,5 +1,5 @@
 import type { ComponentType, CSSProperties } from 'react';
-import { Camera, Crosshair, Download, Gamepad2, Gauge, Keyboard, Palette, Settings2, Share2 } from 'lucide-react';
+import { Camera, Cpu, Crosshair, Download, Gamepad2, Gauge, Keyboard, Palette, Settings2, Share2 } from 'lucide-react';
 import { useMonitor } from '../../store/MonitorContext';
 import { DEFAULT_DISPLAY_MODE_LABELS, OVERDRIVE_OPTIONS, type NavTabId } from '../../types/ipc';
 import { useWindowDrag } from './useWindowDrag';
@@ -15,6 +15,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'quick', label: '快速总控', icon: Gauge, tile: 'linear-gradient(180deg,#45a2ff,#0a6ceb)' },
   { id: 'picture', label: '画质与色彩', icon: Palette, tile: 'linear-gradient(180deg,#ffb340,#ff8a00)' },
   { id: 'gaming', label: '动态与电竞', icon: Crosshair, tile: 'linear-gradient(180deg,#ff6b63,#ec3a2f)' },
+  { id: 'display', label: '显卡与时序', icon: Cpu, tile: 'linear-gradient(180deg,#32c5ff,#007aff)' },
   { id: 'profiles', label: '配置与分享', icon: Share2, tile: 'linear-gradient(180deg,#4cd964,#26ae45)' },
   { id: 'autogame', label: '游戏跟随', icon: Gamepad2, tile: 'linear-gradient(180deg,#c77dff,#994bd8)' },
   { id: 'hotkeys', label: '全局快捷键', icon: Keyboard, tile: 'linear-gradient(180deg,#a3a3aa,#7a7a82)' },
@@ -29,6 +30,7 @@ function DeviceCard() {
   const od = OVERDRIVE_OPTIONS.find(option => option.value === features?.overdrive);
   const meta = [
     monitor && monitor.width > 0 ? monitor.width + '×' + monitor.height : null,
+    monitor?.bitsPerChannel ? monitor.bitsPerChannel + 'bpc' : null,
     monitor?.connectorType ?? null,
     features ? (features.hdrActive ? 'HDR' : 'SDR') : null,
     monitor?.usageHours != null ? monitor.usageHours + ' h' : null,
@@ -62,9 +64,10 @@ function DeviceCard() {
 }
 
 export function Sidebar() {
-  const { activeTab, setActiveTab, preferences, autoGameRules, isMock } = useMonitor();
+  const { activeTab, setActiveTab, preferences, autoGameRules, linkHealth, isMock } = useMonitor();
   const dragProps = useWindowDrag();
   const activeRules = autoGameRules.filter(rule => rule.enabled).length;
+  const linkWarnCount = linkHealth?.alerts.filter(a => a.severity !== 'ok').length ?? 0;
 
   return <aside className="zd-sidebar">
     <div className="zd-brand" {...dragProps}>
@@ -83,6 +86,8 @@ export function Sidebar() {
           <span className="truncate">{label}</span>
           {id === 'autogame' && preferences?.autoGameModeEnabled &&
             <span className="zd-nav-count" title="已启用的游戏规则">{activeRules}</span>}
+          {id === 'display' && linkWarnCount > 0 &&
+            <span className="zd-nav-count warn" title="链路健康提醒">{linkWarnCount}</span>}
         </button>;
       })}
     </nav>

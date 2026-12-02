@@ -60,8 +60,9 @@ internal sealed partial class MainForm : Form
         InitializeBrowserSurface();
         keys = new(action => _ = HotkeyAsync(action));
         tray = new(artwork, store, this);
-        autoGame = new(store, async (id, current) => (await hardware.ApplyAsync(id, lifetime.Token, current)).Mismatches.Count,
+        autoGame = new(store, ApplyAutoGameProfileAsync,
             GameSwitched, tray.Report, GetQuietRemainingMs);
+        InitializeDisplayPro();
         if (monitor is MonitorController concrete)
         {
             concrete.ShouldSuppressModeCascade = mode =>
@@ -181,8 +182,9 @@ internal sealed partial class MainForm : Form
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) => OnUiThread(() =>
     {
-        AppLogger.Info("Display", "DisplaySettingsChanged -> extending DDC quiet window (4000ms).");
+        AppLogger.Info("Display", "DisplaySettingsChanged -> extending DDC quiet window (4000ms) and checking RAM self-heal.");
         ExtendDdcQuiet(4000);
+        _ = HandleTimingOrPowerChangeAsync("display_settings_changed");
     });
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
@@ -190,9 +192,10 @@ internal sealed partial class MainForm : Form
         if (e.Mode != PowerModes.Resume) return;
         OnUiThread(() =>
         {
-            AppLogger.Info("Power", "System resumed from sleep -> extending DDC quiet window (4500ms) and scheduling rediscover.");
+            AppLogger.Info("Power", "System resumed from sleep -> extending DDC quiet window (4500ms) and scheduling rediscover + RAM self-heal.");
             ExtendDdcQuiet(4500);
             (monitor as MonitorController)?.RequestRediscover();
+            _ = HandleTimingOrPowerChangeAsync("power_resume");
         });
     }
 
@@ -236,6 +239,7 @@ internal sealed partial class MainForm : Form
                     catch (Exception ex) { AppLogger.Error("AutoGame", "Startup refresh failed", ex); tray.Report(ex.Message); }
                     UpdatePolling();
                     PushHostStateSync();
+                    OnMonitorInitializedDisplayPro();
                 });
             }
         }
@@ -389,6 +393,11 @@ internal sealed partial class MainForm : Form
             if (next.OsdSyncEnabled != old.OsdSyncEnabled || next.SyncPhysicalSlots != old.SyncPhysicalSlots) UpdatePolling();
             if (autoEnabledChanged) autoGame.Refresh(evaluateNow: next.AutoGameModeEnabled, applyDesktopIfOnDesktop: false);
             else if (desktopChanged) autoGame.Refresh(evaluateNow: false);
+            if (old.Circadian != next.Circadian) _ = EvaluateCircadianAsync(force: true);
+            if (old.SelfHealEnabled != next.SelfHealEnabled || old.AutoApplyOnStartup != next.AutoApplyOnStartup ||
+                old.DesktopRefreshHz != next.DesktopRefreshHz || old.ExperimentalTimingUnlocked != next.ExperimentalTimingUnlocked ||
+                old.Circadian != next.Circadian)
+                _ = PushLinkHealthAsync();
         }
         catch
         {
@@ -467,6 +476,9 @@ internal sealed partial class MainForm : Form
     {
         var profile = store.Get(id);
         autoGame.NotifyManualSelection();
+        bool isGame = profile.Slot != null || (!string.IsNullOrWhiteSpace(profile.GameTag) &&
+            !string.Equals(profile.GameTag, "Desktop", StringComparison.OrdinalIgnoreCase));
+        ApplyProfileGpuExtensions(profile, isGameContext: isGame);
         var result = await hardware.ApplyAsync(id, lifetime.Token);
         PushEvent("profiles.activeChanged", new
         {
@@ -477,6 +489,7 @@ internal sealed partial class MainForm : Form
             syncing = false
         });
         if (showHud) ShowHud(profile.Name, result.Mismatches.Count == 0 ? "配置已应用并回读" : $"{result.Mismatches.Count} 项未通过硬件核验");
+        _ = PushLinkHealthAsync();
         return result;
     }
 
@@ -613,6 +626,7 @@ internal sealed partial class MainForm : Form
             if (seq != physicalSlotSeq || shuttingDown || PreviewActive) return;
             if (monitor.CurrentFeatures.DisplayMode != expectedDisplayMode) return;
             var profile = store.Get(profileId);
+            ApplyProfileGpuExtensions(profile, isGameContext: true);
             var result = await hardware.ApplyToCurrentModeAsync(profileId, expectedDisplayMode, lifetime.Token);
             if (seq != physicalSlotSeq || shuttingDown) return;
             completedName = profile.Name;
@@ -661,6 +675,10 @@ internal sealed partial class MainForm : Form
     {
         tray.UpdateIdentity(e.Monitor);
         PushEvent("monitor.connectionChanged", e);
+        bool nowConnected = e.Monitor.Connected && e.Monitor.DdcAvailable;
+        if (wasDisconnected && nowConnected)
+            _ = HandleTimingOrPowerChangeAsync("reconnect");
+        wasDisconnected = !nowConnected;
     });
 
     private void PushEvent(string name, object payload)
@@ -755,6 +773,7 @@ internal sealed partial class MainForm : Form
         if (m.Msg == 0x007E) // WM_DISPLAYCHANGE
         {
             ExtendDdcQuiet(4000);
+            _ = HandleTimingOrPowerChangeAsync("wm_displaychange");
         }
         if (m.Msg == 0x0024) // WM_GETMINMAXINFO: clamp maximized bounds to monitor work area so taskbar is never covered.
         {
@@ -810,6 +829,7 @@ internal sealed partial class MainForm : Form
             boundsSaveTimer.Dispose();
             trayTrimTimer.Stop();
             trayTrimTimer.Dispose();
+            DisposeDisplayPro();
             DisposeBrowserSurface();
             autoGame.Dispose(); keys.Dispose(); tray.Dispose(); hud.Dispose();
             lifetime.Dispose();

@@ -59,9 +59,12 @@ internal static class DisplayConfigNative
         [FieldOffset(16)] internal ulong PixelRate;
         [FieldOffset(16)] internal uint SourceWidth;
         [FieldOffset(20)] internal uint SourceHeight;
+        [FieldOffset(24)] internal Rational HSyncFrequency;
         [FieldOffset(32)] internal Rational VSyncFrequency;
         [FieldOffset(40)] internal uint ActiveWidth;
         [FieldOffset(44)] internal uint ActiveHeight;
+        [FieldOffset(48)] internal uint TotalWidth;
+        [FieldOffset(52)] internal uint TotalHeight;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -102,6 +105,12 @@ internal static class DisplayConfigNative
         internal Header Header;
         internal uint Flags, Encoding, BitsPerChannel, ActiveColorMode;
     }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SdrWhiteLevel
+    {
+        internal Header Header;
+        internal uint SdrWhiteLevelRaw;
+    }
 
     [DllImport("user32.dll", EntryPoint = "EnumDisplaySettingsExW", CharSet = CharSet.Unicode, ExactSpelling = true)]
     internal static extern bool EnumDisplaySettingsEx(string device, int mode, ref DeviceMode settings, uint flags);
@@ -118,4 +127,6 @@ internal static class DisplayConfigNative
     internal static extern int DisplayConfigGetDeviceInfo(ref AdvancedColor data);
     [DllImport("user32.dll", ExactSpelling = true)]
     internal static extern int DisplayConfigGetDeviceInfo(ref AdvancedColor2 data);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    internal static extern int DisplayConfigGetDeviceInfo(ref SdrWhiteLevel data);
 }

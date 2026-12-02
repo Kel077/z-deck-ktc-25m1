@@ -1,11 +1,12 @@
 import { SIX_AXIS_META, type DisplayProfile, type ProfileSnapshot } from '../../types/ipc';
 
-type ScalarField = Exclude<keyof ProfileSnapshot, 'sixAxisHue' | 'sixAxisSaturation'>;
+type ScalarField = Exclude<keyof ProfileSnapshot, 'sixAxisHue' | 'sixAxisSaturation' | 'gpuVibrance' | 'gpuLut' | 'desktopMhc2Srgb'>;
 type Bounds = readonly [min: number, max: number, step?: number];
 export const PROFILE_FIELDS: Record<ScalarField, Bounds | 'boolean'> = {
   displayMode: [1, 8], blackEqualizer: [0, 100, 5], brightness: [0, 100], contrast: [0, 100], sharpness: [0, 10],
   overdrive: [1, 6], overdriveUser: [0, 100], mprt: 'boolean', adaptiveSync: 'boolean',
   colorTemp: [1, 5], colorTempRed: [0, 100], colorTempGreen: [0, 100], colorTempBlue: [0, 100],
+  blackLevelRed: [0, 255], blackLevelGreen: [0, 255], blackLevelBlue: [0, 255],
   gamma: [0, 4], colorSpace: [0, 2], blueLightFilter: [0, 100, 25], dcr: 'boolean', aspectRatio: [0, 2],
 };
 const maxJsonBytes = 128 * 1024;
@@ -28,6 +29,18 @@ function verifySnapshot(settings: unknown) {
       continue;
     }
     if (key === 'overdriveUser' && value === null) continue;
+    if (key === 'gpuVibrance') {
+      if (value != null) numericValue(key, value, [0, 100]);
+      count++; continue;
+    }
+    if (key === 'desktopMhc2Srgb') {
+      if (value != null && typeof value !== 'boolean') throw new Error('desktopMhc2Srgb 必须为布尔值。');
+      count++; continue;
+    }
+    if (key === 'gpuLut') {
+      if (value != null && (typeof value !== 'object' || Array.isArray(value))) throw new Error('gpuLut 必须为对象。');
+      count++; continue;
+    }
     if (!Object.hasOwn(PROFILE_FIELDS, key)) throw new Error('不支持的配置参数 ' + key);
     const bounds = PROFILE_FIELDS[key as ScalarField];
     if (bounds === 'boolean') {

@@ -12,9 +12,22 @@ public sealed record MonitorIdentity
     public bool DdcAvailable { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
+    public int TargetWidth { get; set; }
+    public int TargetHeight { get; set; }
     public double RefreshRateHz { get; set; }
+    public long PixelClockHz { get; set; }
+    public int HTotal { get; set; }
+    public int VTotal { get; set; }
+    public double VBlankUs { get; set; }
     public int BitsPerPixel { get; set; }
+    public int BitsPerChannel { get; set; }
+    public string ColorEncoding { get; set; } = "RGB";
+    public string ScalingMode { get; set; } = "Identity";
+    public bool HdrSupported { get; set; }
     public bool WindowsHdrEnabled { get; set; }
+    public bool WcgSupported { get; set; }
+    public bool WcgActive { get; set; }
+    public double SdrWhiteLevelNits { get; set; }
     public string ConnectorType { get; set; } = "Unknown";
     public int? UsageHours { get; set; }
     public string? CapabilitiesRaw { get; set; }
@@ -44,6 +57,9 @@ public sealed record MonitorFeatures
     public int ColorTempRed { get; set; }
     public int ColorTempGreen { get; set; }
     public int ColorTempBlue { get; set; }
+    public int BlackLevelRed { get; set; } = 50;
+    public int BlackLevelGreen { get; set; } = 50;
+    public int BlackLevelBlue { get; set; } = 50;
     public int Gamma { get; set; }
     public int ColorSpace { get; set; }
     public int ColorDomain { get; set; }
@@ -90,6 +106,9 @@ public sealed record MonitorFeatures
         ColorTempRed = ColorTempRed,
         ColorTempGreen = ColorTempGreen,
         ColorTempBlue = ColorTempBlue,
+        BlackLevelRed = BlackLevelRed,
+        BlackLevelGreen = BlackLevelGreen,
+        BlackLevelBlue = BlackLevelBlue,
         Gamma = Gamma,
         ColorSpace = ColorSpace,
         BlueLightFilter = BlueLightFilter,

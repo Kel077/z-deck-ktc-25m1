@@ -50,6 +50,9 @@ public sealed partial class MonitorController
         Add("colorTempRed", s.ColorTempRed);
         Add("colorTempGreen", s.ColorTempGreen);
         Add("colorTempBlue", s.ColorTempBlue);
+        Add("blackLevelRed", s.BlackLevelRed);
+        Add("blackLevelGreen", s.BlackLevelGreen);
+        Add("blackLevelBlue", s.BlackLevelBlue);
         Add("gamma", s.Gamma);
         Add("blueLightFilter", s.BlueLightFilter);
         Add("brightness", s.Brightness);

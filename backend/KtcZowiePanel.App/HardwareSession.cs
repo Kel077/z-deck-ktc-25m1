@@ -56,7 +56,8 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
     }
 
     public Task<DisplayProfile> CaptureAsync(string name, string? tag, bool hasSlot, string? slot, string? overwriteId,
-        CancellationToken ct, bool? includeDisplayMode = null, bool? includeAspectAndVrr = null) =>
+        CancellationToken ct, bool? includeDisplayMode = null, bool? includeAspectAndVrr = null,
+        ProfileGpuExtensions? gpuExt = null) =>
         Run(async () =>
         {
             if (string.IsNullOrWhiteSpace(name)) throw PanelException.Invalid("请输入配置名称。");
@@ -76,13 +77,15 @@ internal sealed class HardwareSession(IMonitorController monitor, ProfileStore s
                 snapshot.AspectRatio = null;
                 snapshot.AdaptiveSync = null;
             }
+            // Preserve previous GPU extensions on overwrite unless new ones were explicitly provided.
+            var effectiveGpu = gpuExt ?? (old != null ? ProfileCodec.ExtractGpuExtensions(old.Settings) : null);
             var now = DateTimeOffset.UtcNow;
             ClearRollback();
             return store.Save(new DisplayProfile
             {
                 Id = old?.Id ?? Guid.NewGuid().ToString("N"), Name = name, GameTag = tag ?? old?.GameTag,
                 Slot = effectiveSlot, Author = old?.Author, Description = old?.Description,
-                CreatedAt = old?.CreatedAt ?? now, UpdatedAt = now, Settings = ProfileCodec.FromHardware(snapshot)
+                CreatedAt = old?.CreatedAt ?? now, UpdatedAt = now, Settings = ProfileCodec.FromHardware(snapshot, effectiveGpu)
             }, activate: true);
         }, exclusive: true, ct);
 

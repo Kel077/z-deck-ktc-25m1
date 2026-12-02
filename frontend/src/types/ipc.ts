@@ -34,9 +34,22 @@ export interface MonitorIdentity {
   ddcAvailable: boolean;
   width: number;
   height: number;
+  targetWidth?: number;
+  targetHeight?: number;
   refreshRateHz: number;
+  pixelClockHz?: number;
+  hTotal?: number;
+  vTotal?: number;
+  vBlankUs?: number;
   bitsPerPixel: number;
+  bitsPerChannel?: number;
+  colorEncoding?: string;
+  scalingMode?: string;
+  hdrSupported?: boolean;
   windowsHdrEnabled: boolean;
+  wcgSupported?: boolean;
+  wcgActive?: boolean;
+  sdrWhiteLevelNits?: number;
   connectorType: string;
   usageHours: number | null;
   capabilitiesRaw: string | null;
@@ -67,6 +80,9 @@ export interface MonitorFeatures {
   colorTempRed: number;
   colorTempGreen: number;
   colorTempBlue: number;
+  blackLevelRed: number;
+  blackLevelGreen: number;
+  blackLevelBlue: number;
   gamma: number;
   colorSpace: number;
   colorDomain: number;
@@ -109,6 +125,9 @@ export type FeatureKey =
   | 'colorTempRed'
   | 'colorTempGreen'
   | 'colorTempBlue'
+  | 'blackLevelRed'
+  | 'blackLevelGreen'
+  | 'blackLevelBlue'
   | 'gamma'
   | 'colorSpace'
   | 'colorDomain'
@@ -176,6 +195,9 @@ export interface ProfileSnapshot {
   colorTempRed?: number;
   colorTempGreen?: number;
   colorTempBlue?: number;
+  blackLevelRed?: number;
+  blackLevelGreen?: number;
+  blackLevelBlue?: number;
   gamma?: number;
   colorSpace?: number;
   blueLightFilter?: number;
@@ -184,6 +206,9 @@ export interface ProfileSnapshot {
   aspectRatio?: number;
   sixAxisHue?: Partial<SixAxisValues>;
   sixAxisSaturation?: Partial<SixAxisValues>;
+  gpuVibrance?: number;
+  gpuLut?: GpuLutConfig;
+  desktopMhc2Srgb?: boolean;
 }
 
 export interface DisplayProfile {
@@ -207,6 +232,10 @@ export interface AutoGameRule {
   displayName: string;
   profileId: string;
   enabled: boolean;
+  targetWidth?: number | null;
+  targetHeight?: number | null;
+  targetRefreshHz?: number | null;
+  gpuStretched?: boolean;
 }
 
 export interface RunningAppInfo {
@@ -234,6 +263,149 @@ export interface HotkeyBinding {
   enabled: boolean;
 }
 
+export interface GpuLutConfig {
+  enabled: boolean;
+  shadowLift: number;
+  contrastCurve: number;
+  gamma: number;
+}
+
+export interface GpuLutStatus {
+  available: boolean;
+  config: GpuLutConfig;
+  circadianWarmth: number;
+  maxDeviationFromIdentity: number;
+  externallyOverridden: boolean;
+}
+
+export interface Mhc2Status {
+  available: boolean;
+  enabled: boolean;
+  profileFileName: string;
+  deviceKey: string | null;
+  matrix3x3: number[];
+  note?: string | null;
+}
+
+export interface CircadianConfig {
+  enabled: boolean;
+  dayStartHour: number;
+  nightStartHour: number;
+  transitionMinutes: number;
+  dayBrightness: number;
+  nightBrightness: number;
+  nightWarmth: number;
+  pauseInGame: boolean;
+}
+
+export interface CircadianStatus {
+  enabled: boolean;
+  pausedForGame: boolean;
+  nightFactor: number;
+  targetBrightness: number;
+  targetWarmth: number;
+  phaseLabel: string;
+  lastAppliedAt: string | null;
+}
+
+export interface QftPreset {
+  id: string;
+  name: string;
+  subtitle: string;
+  width: number;
+  height: number;
+  targetHz: number;
+  hTotal: number;
+  vTotal: number;
+  pixelClock10kHz: number;
+  refreshRateX1000: number;
+  nativeVBlankUs: number;
+  qftVBlankUs: number;
+  vBlankGain: number;
+  experimental: boolean;
+  warning?: string | null;
+}
+
+export interface DisplayModePreset {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+  refreshHz: number;
+  gpuStretched: boolean;
+  description: string;
+}
+
+export interface NvAdaptiveSyncStatus {
+  available: boolean;
+  disabledInDriver: boolean;
+  frameSplittingDisabled: boolean;
+  maxFrameIntervalUs: number;
+}
+
+export interface NvCapabilitiesSnapshot {
+  available: boolean;
+  displayName: string | null;
+  digitalVibrance: number | null;
+  digitalVibranceMin: number;
+  digitalVibranceMax: number;
+  digitalVibranceDefault: number;
+  adaptiveSync: NvAdaptiveSyncStatus;
+  customModeCount: number;
+  activeTrialPresetId: string | null;
+  trialExpiresAtUtc: string | null;
+}
+
+export interface MonitorTimingReport {
+  horizontalRaw: number;
+  verticalCentiHz: number;
+  statusByte: number;
+  horizontalKhz: number;
+  verticalHz: number;
+  outOfRange: boolean;
+  unstable: boolean;
+  stable: boolean;
+}
+
+export interface LinkHealthAlert {
+  code: string;
+  severity: 'ok' | 'warn' | 'error';
+  title: string;
+  detail: string;
+}
+
+export interface SelfHealStatus {
+  enabled: boolean;
+  autoApplyOnStartup: boolean;
+  lastHealAt: string | null;
+  lastHealReason: string | null;
+  lastHealProfileName: string | null;
+  lastHealMismatchCount: number;
+  totalHealCount: number;
+}
+
+export interface CurrentDisplayModeInfo {
+  width: number;
+  height: number;
+  refreshHz: number;
+  bitsPerPel: number;
+  fixedOutput: number;
+}
+
+export interface LinkHealthSnapshot {
+  monitor: MonitorIdentity;
+  timingReport: MonitorTimingReport | null;
+  nvidia: NvCapabilitiesSnapshot;
+  gpuLut: GpuLutStatus;
+  mhc2: Mhc2Status;
+  circadian: CircadianStatus;
+  selfHeal: SelfHealStatus;
+  currentMode: CurrentDisplayModeInfo | null;
+  alerts: LinkHealthAlert[];
+  isGpuScaled43: boolean;
+  bandwidthGbps: number;
+}
+
 export interface AppPreferences {
   launchAtStartup: boolean;
   startMinimizedToTray: boolean;
@@ -248,6 +420,13 @@ export interface AppPreferences {
   defaultDesktopProfileId: string | null;
   displayModeLabels: Record<string, string>;
   language: 'zh-CN' | 'en-US';
+  selfHealEnabled?: boolean;
+  autoApplyOnStartup?: boolean;
+  desktopRefreshHz?: number;
+  experimentalTimingUnlocked?: boolean;
+  desktopMhc2SrgbEnabled?: boolean;
+  desktopGpuLut?: GpuLutConfig;
+  circadian?: CircadianConfig;
 }
 
 export interface BusLogEntry {
@@ -308,6 +487,7 @@ export type NavTabId =
   | 'quick'
   | 'picture'
   | 'gaming'
+  | 'display'
   | 'profiles'
   | 'autogame'
   | 'hotkeys'
@@ -429,6 +609,9 @@ export const FEATURE_VCP_HEX: Partial<Record<FeatureKey, string>> = {
   colorTempRed: '0x16',
   colorTempGreen: '0x18',
   colorTempBlue: '0x1A',
+  blackLevelRed: '0x6C',
+  blackLevelGreen: '0x6E',
+  blackLevelBlue: '0x70',
   gamma: '0x72',
   colorSpace: '0xF1',
   colorDomain: '0xFD',
@@ -466,6 +649,9 @@ export const FEATURE_LABELS_ZH: Record<string, string> = {
   colorTempRed: '色温 R',
   colorTempGreen: '色温 G',
   colorTempBlue: '色温 B',
+  blackLevelRed: '暗部黑电平 R',
+  blackLevelGreen: '暗部黑电平 G',
+  blackLevelBlue: '暗部黑电平 B',
   gamma: 'Gamma 曲线',
   colorSpace: '色域空间',
   colorDomain: '色彩格式',

@@ -1,4 +1,5 @@
 using KtcZowiePanel.Core.Models;
+using KtcZowiePanel.Core.Transport;
 
 namespace KtcZowiePanel.Core.Engine;
 
@@ -24,4 +25,7 @@ public interface IMonitorController : IAsyncDisposable
     Task<MonitorFeatures> FactoryResetAsync(bool confirmed, CancellationToken ct = default);
     Task<RawVcpReadResult> RawVcpGetAsync(byte vcpCode, CancellationToken ct = default);
     Task<RawVcpWriteResult> RawVcpSetAsync(byte vcpCode, uint value, CancellationToken ct = default);
+    Task<MonitorTimingReport?> GetTimingReportAsync(CancellationToken ct = default) => Task.FromResult<MonitorTimingReport?>(null);
+    Task<MonitorIdentity> RefreshDisplayInfoAsync(CancellationToken ct = default) => Task.FromResult(CurrentMonitor);
+    void InvalidateFreshCache() { }
 }

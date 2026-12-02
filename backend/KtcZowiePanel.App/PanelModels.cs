@@ -40,7 +40,11 @@ internal sealed record ProfileLibrary(DisplayProfile[] Profiles, string? ActiveP
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? DeletedBuiltInIds = null);
 internal sealed record AutoGameRule(string Id, string ProcessName,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExecutablePath,
-    string DisplayName, string ProfileId, bool Enabled);
+    string DisplayName, string ProfileId, bool Enabled,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TargetWidth = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TargetHeight = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TargetRefreshHz = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool GpuStretched = false);
 internal sealed record RunningApp(string ProcessName, string WindowTitle, string ExecutablePath);
 internal sealed record HotkeyBinding(string Action, string Accelerator, bool Enabled);
 internal sealed record HotkeyConflict(string Action, string Reason);
@@ -62,4 +66,17 @@ internal sealed record AppPreferences
     public string Language { get; init; } = "zh-CN";
     public int? WindowWidth { get; init; }
     public int? WindowHeight { get; init; }
+    // P0-1 RAM self-heal (25M1 DDC writes are RAM-only and lost on timing/mode change or power cycle)
+    public bool SelfHealEnabled { get; init; } = true;
+    public bool AutoApplyOnStartup { get; init; } = true;
+    // P1-5 Desktop power-saving refresh rate (0 = keep native 400Hz, or 120/240/300/360/400)
+    public int DesktopRefreshHz { get; init; }
+    // P1-1 Gate for >940MHz experimental 400Hz large-VBlank timings
+    public bool ExperimentalTimingUnlocked { get; init; }
+    // P1-3 Desktop Windows MHC2 hardware sRGB clamp (auto-disassociated when entering games)
+    public bool DesktopMhc2SrgbEnabled { get; init; }
+    // P1-2 Desktop default GPU 1D LUT curve
+    public GpuLutConfig DesktopGpuLut { get; init; } = new();
+    // P1-6 Smooth circadian brightness & warmth schedule (RAM-only, pauses in game)
+    public CircadianConfig Circadian { get; init; } = new();
 }

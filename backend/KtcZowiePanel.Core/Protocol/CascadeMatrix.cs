@@ -11,7 +11,11 @@ public static class CascadeMatrix
             [0xE1] = Keys("adaptiveSync", "brightness", "dcr", "hdr", "overdrive"),
             [0xCF] = Keys("mprt", "aspectRatio"),
             [0xE9] = Keys("hdrActive", "brightness", "contrast", "blackEqualizer", "mprt", "colorSpace", "gamma", "colorTemp"),
-            [0xF1] = Array.AsReadOnly(Keys("colorTemp", "gamma", "blueLightFilter").Concat(Hue).Concat(Saturation).ToArray()),
+            // Live KTC 25M1 probe confirmed 0xF1=1 (sRGB) switches 0xDC -> 4, toggles 0xE1 (MPRT),
+            // and reloads brightness/contrast/blackEqualizer/sharpness/colorTemp/RGB/gamma/blueLightFilter/6-axis.
+            [0xF1] = Array.AsReadOnly(Keys("displayMode", "mprt", "brightness", "contrast", "blackEqualizer", "sharpness",
+                "colorTemp", "colorTempRed", "colorTempGreen", "colorTempBlue", "gamma", "blueLightFilter")
+                .Concat(Hue).Concat(Saturation).ToArray()),
             [0x14] = Keys("colorTempRed", "colorTempGreen", "colorTempBlue", "blueLightFilter"),
             [0xF3] = Keys("brightness", "contrast", "mprt"),
             [0xE0] = Keys("overdriveUser"),

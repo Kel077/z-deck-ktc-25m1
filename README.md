@@ -140,7 +140,7 @@ cd ..
 New-Item -ItemType Directory -Force backend\KtcZowiePanel.App\wwwroot | Out-Null
 Copy-Item -Recurse -Force frontend\dist\* backend\KtcZowiePanel.App\wwwroot\
 
-# 2. 运行全部后端单元测试（73 项）
+# 2. 运行全部后端单元测试（76 项）
 dotnet test backend\KtcZowiePanel.sln -c Release
 
 # 3. 发布 Windows 桌面端与诊断 CLI
@@ -166,7 +166,7 @@ bash scripts/build-all.sh
 │   └── screenshots/                # README 与演示用高清界面截图
 ├── backend/
 │   ├── KtcZowiePanel.Core/         # 纯逻辑 DDC/CI 引擎、单线程调度器、VCP 映射与双向轮询
-│   ├── KtcZowiePanel.Core.Tests/   # xUnit 自动化测试套件（73 项核心并发与硬件状态用例）
+│   ├── KtcZowiePanel.Core.Tests/   # xUnit 自动化测试套件（76 项核心并发与硬件状态用例）
 │   ├── KtcZowiePanel.App/          # WinForms + WebView2 桌面宿主、托盘、HUD、热键与游戏跟随
 │   └── KtcZowiePanel.Cli/          # 命令行诊断与寄存器探测工具
 ├── frontend/                       # React 18 + TypeScript + Vite 浅色 macOS 毛玻璃前端

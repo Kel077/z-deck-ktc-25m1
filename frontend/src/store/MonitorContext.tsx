@@ -7,16 +7,21 @@ import {
   BootstrapPayload,
   BridgeEvent,
   BusLogEntry,
+  CircadianConfig,
+  DisplayModePreset,
   DisplayProfile,
   FEATURE_LABELS_ZH,
   FeatureKey,
+  GpuLutConfig,
   HotkeyBinding,
+  LinkHealthSnapshot,
   MonitorFeatures,
   MonitorIdentity,
   MonitorStateChangedPayload,
   NavTabId,
   ProfileSlot,
   ProfileSnapshot,
+  QftPreset,
   SetFeatureResult,
   SyncTelemetry,
 } from '../types/ipc';
@@ -92,10 +97,26 @@ interface MonitorContextValue {
   applyingProfileId: string | null;
   preview: PreviewState;
   toasts: UiToast[];
+  linkHealth: LinkHealthSnapshot | null;
+  qftPresets: QftPreset[];
+  modePresets: DisplayModePreset[];
 
   pushToast: (toast: Omit<UiToast, 'id'>) => void;
   dismissToast: (id: string) => void;
   syncAll: (force?: boolean) => Promise<void>;
+  refreshLinkHealth: () => Promise<LinkHealthSnapshot | null>;
+  setGpuVibrance: (level: number) => Promise<void>;
+  setGpuLut: (config: GpuLutConfig, persistDesktop?: boolean) => Promise<void>;
+  resetGpuLut: (persistDesktop?: boolean) => Promise<void>;
+  setMhc2Srgb: (enabled: boolean, persistDesktop?: boolean) => Promise<void>;
+  applyDisplayMode: (params: { presetId?: string; width?: number; height?: number; refreshHz?: number; gpuStretched?: boolean }) => Promise<void>;
+  restoreNativeDisplayMode: () => Promise<void>;
+  startQftTrial: (presetId: string, rollbackSeconds?: number) => Promise<void>;
+  confirmQftTrial: (saveToDriver?: boolean) => Promise<void>;
+  revertQftTrial: () => Promise<void>;
+  setCircadian: (config: CircadianConfig) => Promise<void>;
+  triggerSelfHeal: () => Promise<void>;
+  resetBlackLevel: () => Promise<void>;
   readCapabilities: () => Promise<string | null>;
   setFeature: (key: FeatureKey, value: number | boolean, opts?: { debounceMs?: number }) => void;
   setColorVibrance: (level: number) => Promise<void>;
@@ -112,6 +133,7 @@ interface MonitorContextValue {
     overwriteProfileId?: string;
     includeDisplayMode?: boolean;
     includeAspectAndVrr?: boolean;
+    includeGpuSettings?: boolean;
   }) => Promise<DisplayProfile | null>;
   resetBuiltInProfile: (id: string) => Promise<DisplayProfile | null>;
   deleteProfile: (id: string) => Promise<void>;
@@ -173,6 +195,9 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [applyingProfileId, setApplyingProfileId] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewState>({ active: false, label: '' });
   const [toasts, setToasts] = useState<UiToast[]>([]);
+  const [linkHealth, setLinkHealth] = useState<LinkHealthSnapshot | null>(null);
+  const [qftPresets, setQftPresets] = useState<QftPreset[]>([]);
+  const [modePresets, setModePresets] = useState<DisplayModePreset[]>([]);
 
   // Per-key serialized write queue + optimistic value protection prevents slider jitter/snap-back during polling or fast drags.
   const debounceTimers = useRef<Map<FeatureKey, number>>(new Map());
@@ -248,6 +273,15 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setPreview({ active: true, label: data.previewLabel || '实时预览' });
         }
         setLoading(false);
+        bridge
+          .invoke<{ health: LinkHealthSnapshot; qftPresets: QftPreset[]; modePresets: DisplayModePreset[] }>('display.getLinkHealth')
+          .then((res) => {
+            if (!mounted) return;
+            setLinkHealth(res.health);
+            setQftPresets(res.qftPresets ?? []);
+            setModePresets(res.modePresets ?? []);
+          })
+          .catch(() => {});
       })
       .catch((err) => {
         if (!mounted) return;
@@ -272,6 +306,10 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ? { active: true, label: p.previewLabel || prev.label || '实时预览', profileDraft: prev.profileDraft }
             : { active: false, label: '' }
         );
+      } else if (ev.event === 'link.healthChanged') {
+        const snap = ev.payload as LinkHealthSnapshot;
+        setLinkHealth(snap);
+        if (snap?.monitor) setMonitor(snap.monitor);
       } else if (ev.event === 'window.stateChanged') {
         const p = ev.payload as { maximized: boolean };
         setIsMaximized(Boolean(p.maximized));
@@ -746,6 +784,129 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [bridge, pushToast]);
 
+  const refreshLinkHealth = useCallback(async () => {
+    try {
+      const res = await bridge.invoke<{ health: LinkHealthSnapshot; qftPresets: QftPreset[]; modePresets: DisplayModePreset[] }>('display.getLinkHealth');
+      setLinkHealth(res.health);
+      if (res.qftPresets?.length) setQftPresets(res.qftPresets);
+      if (res.modePresets?.length) setModePresets(res.modePresets);
+      if (res.health?.monitor) setMonitor(res.health.monitor);
+      return res.health;
+    } catch {
+      return null;
+    }
+  }, [bridge]);
+
+  const setGpuVibrance = useCallback(
+    async (level: number) => {
+      const res = await bridge.invoke<{ level: number; health: LinkHealthSnapshot }>('display.setGpuVibrance', { level });
+      if (res.health) setLinkHealth(res.health);
+    },
+    [bridge]
+  );
+
+  const setGpuLut = useCallback(
+    async (config: GpuLutConfig, persistDesktop = true) => {
+      const res = await bridge.invoke<{ health: LinkHealthSnapshot }>('display.setGpuLut', { config, persistDesktop });
+      if (res.health) setLinkHealth(res.health);
+    },
+    [bridge]
+  );
+
+  const resetGpuLut = useCallback(
+    async (persistDesktop = true) => {
+      const res = await bridge.invoke<{ health: LinkHealthSnapshot }>('display.resetGpuLut', { persistDesktop });
+      if (res.health) setLinkHealth(res.health);
+      pushToast({ tone: 'success', title: 'GPU 1D LUT 已复位为直通曲线' });
+    },
+    [bridge, pushToast]
+  );
+
+  const setMhc2Srgb = useCallback(
+    async (enabled: boolean, persistDesktop = true) => {
+      const res = await bridge.invoke<{ health: LinkHealthSnapshot }>('display.setMhc2Srgb', { enabled, persistDesktop });
+      if (res.health) setLinkHealth(res.health);
+      pushToast({
+        tone: 'success',
+        title: enabled ? '已开启桌面真 sRGB（Windows MHC2）' : '已切回显示器原生色域直通',
+        detail: enabled ? '显示器保持 Native 模式，不锁亮度与 OD；进游戏自动直通。' : undefined,
+      });
+    },
+    [bridge, pushToast]
+  );
+
+  const applyDisplayMode = useCallback(
+    async (params: { presetId?: string; width?: number; height?: number; refreshHz?: number; gpuStretched?: boolean }) => {
+      const res = await bridge.invoke<{ message: string; health: LinkHealthSnapshot }>('display.applyMode', params);
+      if (res.health) {
+        setLinkHealth(res.health);
+        setMonitor(res.health.monitor);
+      }
+      pushToast({ tone: 'success', title: res.message || '显示模式已切换' });
+    },
+    [bridge, pushToast]
+  );
+
+  const restoreNativeDisplayMode = useCallback(async () => {
+    const res = await bridge.invoke<{ message: string; health: LinkHealthSnapshot }>('display.restoreNativeMode');
+    if (res.health) {
+      setLinkHealth(res.health);
+      setMonitor(res.health.monitor);
+    }
+    pushToast({ tone: 'success', title: res.message || '已恢复原生 1920×1080 @ 400 Hz' });
+  }, [bridge, pushToast]);
+
+  const startQftTrial = useCallback(
+    async (presetId: string, rollbackSeconds = 15) => {
+      const res = await bridge.invoke<{ message: string; health: LinkHealthSnapshot }>('display.qftStartTrial', { presetId, rollbackSeconds });
+      if (res.health) {
+        setLinkHealth(res.health);
+        setMonitor(res.health.monitor);
+      }
+      pushToast({ tone: 'info', title: '已进入 QFT 时序试用', detail: res.message });
+    },
+    [bridge, pushToast]
+  );
+
+  const confirmQftTrial = useCallback(
+    async (saveToDriver = false) => {
+      const res = await bridge.invoke<{ message: string; health: LinkHealthSnapshot }>('display.qftConfirmTrial', { saveToDriver });
+      if (res.health) setLinkHealth(res.health);
+      pushToast({ tone: 'success', title: '已确认保留时序', detail: res.message });
+    },
+    [bridge, pushToast]
+  );
+
+  const revertQftTrial = useCallback(async () => {
+    const res = await bridge.invoke<{ message: string; health: LinkHealthSnapshot }>('display.qftRevertTrial');
+    if (res.health) {
+      setLinkHealth(res.health);
+      setMonitor(res.health.monitor);
+    }
+    pushToast({ tone: 'info', title: '已回滚至原生 400 Hz', detail: res.message });
+  }, [bridge, pushToast]);
+
+  const setCircadian = useCallback(
+    async (config: CircadianConfig) => {
+      const res = await bridge.invoke<{ preferences: AppPreferences; health: LinkHealthSnapshot }>('display.setCircadian', { config });
+      if (res.preferences) setPreferences(res.preferences);
+      if (res.health) setLinkHealth(res.health);
+    },
+    [bridge]
+  );
+
+  const triggerSelfHeal = useCallback(async () => {
+    const res = await bridge.invoke<{ health: LinkHealthSnapshot }>('display.triggerSelfHeal', { reason: 'manual' });
+    if (res.health) setLinkHealth(res.health);
+    pushToast({ tone: 'success', title: 'RAM 参数自愈核验完成' });
+  }, [bridge, pushToast]);
+
+  const resetBlackLevel = useCallback(async () => {
+    const res = await bridge.invoke<{ features: MonitorFeatures }>('features.resetBlackLevel');
+    setFeatures(mergeIncomingFeatures(res.features));
+    pushToast({ tone: 'success', title: '暗部 RGB 黑电平已重置为 50 / 50 / 50' });
+  }, [bridge, mergeIncomingFeatures, pushToast]);
+
   const value: MonitorContextValue = {
     loading,
     isMock: bridge.isMock,
@@ -773,9 +934,25 @@ export const MonitorProvider: React.FC<{ children: React.ReactNode }> = ({ child
     applyingProfileId,
     preview,
     toasts,
+    linkHealth,
+    qftPresets,
+    modePresets,
     pushToast,
     dismissToast,
     syncAll,
+    refreshLinkHealth,
+    setGpuVibrance,
+    setGpuLut,
+    resetGpuLut,
+    setMhc2Srgb,
+    applyDisplayMode,
+    restoreNativeDisplayMode,
+    startQftTrial,
+    confirmQftTrial,
+    revertQftTrial,
+    setCircadian,
+    triggerSelfHeal,
+    resetBlackLevel,
     readCapabilities,
     setFeature,
     setColorVibrance,

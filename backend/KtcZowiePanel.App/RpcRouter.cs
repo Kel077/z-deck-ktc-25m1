@@ -147,8 +147,10 @@ internal sealed class RpcRouter(IMonitorController monitor, ProfileStore store, 
             {
                 bool? includeMode = MaybeBool(p, "includeDisplayMode");
                 bool? includeAspectVrr = MaybeBool(p, "includeAspectAndVrr");
+                bool includeGpu = Bool(p, "includeGpuSettings", false);
+                var gpuExt = includeGpu ? window.CaptureCurrentGpuExtensions() : null;
                 var saved = await hardware.CaptureAsync(Text(p, "name"), MaybeText(p, "gameTag"), p.TryGetProperty("slot", out _),
-                    MaybeText(p, "slot"), MaybeText(p, "overwriteProfileId"), ct, includeMode, includeAspectVrr);
+                    MaybeText(p, "slot"), MaybeText(p, "overwriteProfileId"), ct, includeMode, includeAspectVrr, gpuExt);
                 return new { store.Profiles, saved };
             }
             case "profiles.resetBuiltIn":
@@ -234,6 +236,53 @@ internal sealed class RpcRouter(IMonitorController monitor, ProfileStore store, 
             case "hud.test":
                 window.ShowHud(MaybeText(p, "title") ?? "Z-DECK · HUD", MaybeText(p, "subtitle") ?? "KTC 25M1 · 悬浮提示预览", force: true);
                 return new { ok = true };
+            case "features.resetBlackLevel":
+                return new { features = await window.ResetBlackLevelAsync() };
+            case "display.getLinkHealth":
+                return new
+                {
+                    health = await window.GetLinkHealthAsync(ct),
+                    qftPresets = NvApiService.BuiltInPresets,
+                    modePresets = DisplayModeService.EsportsPresets
+                };
+            case "display.setGpuVibrance":
+                return await window.SetGpuVibranceAsync(Integer(p, "level", 0, 100));
+            case "display.setGpuLut":
+            {
+                var cfg = Read<GpuLutConfig>(p, "config");
+                return await window.SetGpuLutAsync(cfg, Bool(p, "persistDesktop", true));
+            }
+            case "display.resetGpuLut":
+                return await window.ResetGpuLutAsync(Bool(p, "persistDesktop", true));
+            case "display.setMhc2Srgb":
+                return await window.SetMhc2SrgbAsync(Bool(p, "enabled"), Bool(p, "persistDesktop", true));
+            case "display.applyMode":
+            {
+                string? presetId = MaybeText(p, "presetId");
+                if (presetId != null)
+                {
+                    var preset = DisplayModeService.EsportsPresets.FirstOrDefault(m => m.Id == presetId)
+                        ?? throw PanelException.Invalid($"未知显示模式预设：{presetId}");
+                    return await window.ApplyDisplayModeAsync(preset.Width, preset.Height, preset.RefreshHz, preset.GpuStretched);
+                }
+                return await window.ApplyDisplayModeAsync(
+                    Integer(p, "width", 640, 3840),
+                    Integer(p, "height", 480, 2160),
+                    Integer(p, "refreshHz", 50, 480),
+                    Bool(p, "gpuStretched", false));
+            }
+            case "display.restoreNativeMode":
+                return await window.RestoreNativeDisplayModeAsync();
+            case "display.qftStartTrial":
+                return await window.StartQftTrialAsync(Text(p, "presetId"), p.TryGetProperty("rollbackSeconds", out _) ? Integer(p, "rollbackSeconds", 8, 30) : 15);
+            case "display.qftConfirmTrial":
+                return await window.ConfirmQftTrialAsync(Bool(p, "saveToDriver", false));
+            case "display.qftRevertTrial":
+                return await window.RevertQftTrialAsync();
+            case "display.setCircadian":
+                return await window.SetCircadianConfigAsync(Read<CircadianConfig>(p, "config"));
+            case "display.triggerSelfHeal":
+                return new { health = await window.TriggerSelfHealNowAsync(MaybeText(p, "reason") ?? "manual") };
             case "diagnostics.getAppLogs":
                 return new { lines = AppLogger.GetRecentLines(), logPath = AppLogger.LogFilePath };
             case "diagnostics.openLogFolder":

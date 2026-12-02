@@ -8,6 +8,7 @@ import { WindowResizeHandles } from './components/shell/WindowResizeHandles';
 import { QuickDeckPage } from './pages/QuickDeckPage';
 import { PictureColorPage } from './pages/PictureColorPage';
 import { GamingMotionPage } from './pages/GamingMotionPage';
+import { DisplayProPage } from './pages/DisplayProPage';
 import { ProfilesSharePage } from './pages/ProfilesSharePage';
 import { AutoGameModePage } from './pages/AutoGameModePage';
 import { HotkeysPage } from './pages/HotkeysPage';
@@ -33,6 +34,7 @@ function WorkspaceShell() {
             {activeTab === 'quick' && <QuickDeckPage />}
             {activeTab === 'picture' && <PictureColorPage />}
             {activeTab === 'gaming' && <GamingMotionPage />}
+            {activeTab === 'display' && <DisplayProPage />}
             {activeTab === 'profiles' && <ProfilesSharePage />}
             {activeTab === 'autogame' && <AutoGameModePage />}
             {activeTab === 'hotkeys' && <HotkeysPage />}

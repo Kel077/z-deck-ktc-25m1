@@ -301,6 +301,8 @@ internal sealed class ProfileStore
             p.Key.Length != 1 || p.Key[0] is < '1' or > '8' || string.IsNullOrWhiteSpace(p.Value)))
             throw PanelException.Invalid("硬件模式标签必须使用 1–8 的编号和有效名称。");
         if (value.DefaultDesktopProfileId is { } id) Get(id);
+        if (value.DesktopRefreshHz is not (0 or 120 or 165 or 180 or 200 or 240 or 300 or 360 or 400))
+            throw PanelException.Invalid("桌面刷新率必须为 0（不切换）或 120/165/180/200/240/300/360/400 Hz。");
         return value;
     }
 

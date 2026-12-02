@@ -8,9 +8,9 @@ namespace KtcZowiePanel.App;
 
 internal sealed class AutoGameModeService : IDisposable
 {
-    private sealed record Target(string? ProcessName, string? ProfileId);
+    private sealed record Target(string? ProcessName, string? ProfileId, AutoGameRule? Rule = null);
     private readonly ProfileStore store;
-    private readonly Func<string, Func<bool>, Task<int>> apply;
+    private readonly Func<string, Func<bool>, AutoGameRule?, Task<int>> apply;
     private readonly Action<string?, DisplayProfile, int, bool> switched;
     private readonly Action<string> report;
     private readonly Func<int> getQuietRemainingMs;
@@ -27,7 +27,7 @@ internal sealed class AutoGameModeService : IDisposable
     private bool due, applying, disposed, manualOverride;
     public string? CurrentMatchedProcess => matched?.ProcessName;
 
-    public AutoGameModeService(ProfileStore store, Func<string, Func<bool>, Task<int>> apply,
+    public AutoGameModeService(ProfileStore store, Func<string, Func<bool>, AutoGameRule?, Task<int>> apply,
         Action<string?, DisplayProfile, int, bool> switched, Action<string> report, Func<int>? getQuietRemainingMs = null)
     {
         this.store = store;
@@ -145,8 +145,8 @@ internal sealed class AutoGameModeService : IDisposable
         }
         var rule = MatchRule(app);
         var target = rule == null
-            ? new Target(null, store.Preferences.DefaultDesktopProfileId)
-            : new Target(rule.ProcessName, rule.ProfileId);
+            ? new Target(null, store.Preferences.DefaultDesktopProfileId, null)
+            : new Target(rule.ProcessName, rule.ProfileId, rule);
         if (forceEvaluate && !applyDesktopIfOnDesktop && target.ProcessName == null)
         {
             // On startup/enable while already on desktop, anchor context to desktop without overwriting current hardware.
@@ -205,7 +205,7 @@ internal sealed class AutoGameModeService : IDisposable
         try
         {
             var profile = store.Get(target.ProfileId);
-            int mismatches = await apply(profile.Id, () => !disposed && hook != 0 && candidate == target);
+            int mismatches = await apply(profile.Id, () => !disposed && hook != 0 && candidate == target, target.Rule);
             if (disposed || hook == 0) return;
             matched = target;
             manualOverride = false;

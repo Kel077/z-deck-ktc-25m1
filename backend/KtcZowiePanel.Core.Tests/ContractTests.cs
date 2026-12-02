@@ -59,12 +59,12 @@ public class ContractTests
     public void IdentityFeaturesAndTelemetryMatchTheWireContract()
     {
         var identity = Json(new MonitorIdentity());
-        Fields(identity, "id modelName displayTitle manufacturer devicePath isKtc25M1 connected ddcAvailable width height refreshRateHz bitsPerPixel windowsHdrEnabled connectorType usageHours capabilitiesRaw");
+        Fields(identity, "id modelName displayTitle manufacturer devicePath isKtc25M1 connected ddcAvailable width height targetWidth targetHeight refreshRateHz pixelClockHz hTotal vTotal vBlankUs bitsPerPixel bitsPerChannel colorEncoding scalingMode hdrSupported windowsHdrEnabled wcgSupported wcgActive sdrWhiteLevelNits connectorType usageHours capabilitiesRaw");
         Assert.Equal(JsonValueKind.Null, identity.GetProperty("capabilitiesRaw").ValueKind);
         Assert.Equal(JsonValueKind.Null, identity.GetProperty("usageHours").ValueKind);
 
         var features = Json(new MonitorFeatures());
-        Fields(features, "displayMode brightness contrast blackEqualizer sharpness overdrive overdriveUser mprt colorTemp colorTempRed colorTempGreen colorTempBlue gamma colorSpace colorDomain blueLightFilter dcr hdr hdrActive sixAxisHue sixAxisSaturation adaptiveSync overclock fpsCounter gameTimer crosshair inputSource aspectRatio volume mute indicatorLight osdHPos osdVPos osdTimeout osdTransparency osdStyle osdLanguage");
+        Fields(features, "displayMode brightness contrast blackEqualizer sharpness overdrive overdriveUser mprt colorTemp colorTempRed colorTempGreen colorTempBlue blackLevelRed blackLevelGreen blackLevelBlue gamma colorSpace colorDomain blueLightFilter dcr hdr hdrActive sixAxisHue sixAxisSaturation adaptiveSync overclock fpsCounter gameTimer crosshair inputSource aspectRatio volume mute indicatorLight osdHPos osdVPos osdTimeout osdTransparency osdStyle osdLanguage");
         foreach (string key in "mprt dcr hdrActive adaptiveSync overclock fpsCounter mute indicatorLight".Split(' '))
             Assert.Equal(JsonValueKind.False, features.GetProperty(key).ValueKind);
         Assert.Equal(JsonValueKind.Number, features.GetProperty("hdr").ValueKind);
@@ -109,7 +109,7 @@ public class ContractTests
         Fields(Json(new ProfileSnapshot()), "");
         var features = new MonitorFeatures();
         var capture = features.ToProfileSnapshot();
-        Fields(Json(capture), "displayMode brightness contrast blackEqualizer sharpness overdrive overdriveUser mprt colorTemp colorTempRed colorTempGreen colorTempBlue gamma colorSpace blueLightFilter dcr adaptiveSync aspectRatio sixAxisHue sixAxisSaturation");
+        Fields(Json(capture), "displayMode brightness contrast blackEqualizer sharpness overdrive overdriveUser mprt colorTemp colorTempRed colorTempGreen colorTempBlue blackLevelRed blackLevelGreen blackLevelBlue gamma colorSpace blueLightFilter dcr adaptiveSync aspectRatio sixAxisHue sixAxisSaturation");
         features.SixAxisHue.Red = 7;
         Assert.Equal(50, capture.SixAxisHue!.Red);
         var clone = features.DeepClone();
@@ -122,7 +122,7 @@ public class ContractTests
     {
         const string pairs = """
             DC:displayMode 10:brightness 12:contrast 2E:blackEqualizer 87:sharpness E0:overdrive BF:overdriveUser E1:mprt
-            14:colorTemp 16:colorTempRed 18:colorTempGreen 1A:colorTempBlue 72:gamma F1:colorSpace FD:colorDomain FB:blueLightFilter F3:dcr E9:hdr 01:hdrActive
+            14:colorTemp 16:colorTempRed 18:colorTempGreen 1A:colorTempBlue 6C:blackLevelRed 6E:blackLevelGreen 70:blackLevelBlue 72:gamma F1:colorSpace FD:colorDomain FB:blueLightFilter F3:dcr E9:hdr 01:hdrActive
             9B:sixAxisHue.red 9C:sixAxisHue.yellow 9D:sixAxisHue.green 9E:sixAxisHue.cyan 9F:sixAxisHue.blue A0:sixAxisHue.magenta
             59:sixAxisSaturation.red 5A:sixAxisSaturation.yellow 5B:sixAxisSaturation.green 5C:sixAxisSaturation.cyan 5D:sixAxisSaturation.blue 5E:sixAxisSaturation.magenta
             CF:adaptiveSync E3:overclock E4:fpsCounter AF:gameTimer D8:crosshair
@@ -146,7 +146,7 @@ public class ContractTests
     [InlineData(0xE1, 1, "CF 10 F3 E9 E0", 300)]
     [InlineData(0xCF, 1, "E1 DB", 300)]
     [InlineData(0xE9, 1, "01 10 12 2E E1 F1 72 14", 600)]
-    [InlineData(0xF1, 1, "14 72 FB 9B 9C 9D 9E 9F A0 59 5A 5B 5C 5D 5E", 300)]
+    [InlineData(0xF1, 1, "DC E1 10 12 2E 87 14 16 18 1A 72 FB 9B 9C 9D 9E 9F A0 59 5A 5B 5C 5D 5E", 300)]
     [InlineData(0x14, 4, "16 18 1A FB", 300)]
     [InlineData(0xF3, 1, "10 12 E1", 300)]
     [InlineData(0xE0, 6, "BF", 0)]

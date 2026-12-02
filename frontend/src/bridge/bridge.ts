@@ -149,6 +149,9 @@ class MockHardwareBridge implements HardwareBridge {
     colorTempRed: 46,
     colorTempGreen: 48,
     colorTempBlue: 50,
+    blackLevelRed: 50,
+    blackLevelGreen: 50,
+    blackLevelBlue: 50,
     gamma: 4,
     colorSpace: 0,
     colorDomain: 0,
@@ -970,6 +973,72 @@ class MockHardwareBridge implements HardwareBridge {
       case 'hud.test':
         return { ok: true } as TResult;
 
+      case 'features.resetBlackLevel': {
+        this.features.blackLevelRed = 50;
+        this.features.blackLevelGreen = 50;
+        this.features.blackLevelBlue = 50;
+        return { features: this.cloneFeatures() } as TResult;
+      }
+
+      case 'display.getLinkHealth':
+      case 'display.triggerSelfHeal': {
+        return {
+          health: {
+            monitor: {
+              ...this.monitor,
+              targetWidth: 1920,
+              targetHeight: 1080,
+              pixelClockHz: 935000000,
+              hTotal: 2080,
+              vTotal: 1125,
+              vBlankUs: 100.1,
+              bitsPerChannel: 8,
+              colorEncoding: 'RGB',
+              scalingMode: 'Identity',
+              hdrSupported: true,
+              wcgSupported: true,
+              wcgActive: false,
+              sdrWhiteLevelNits: 80,
+            },
+            timingReport: { horizontalRaw: 44440, verticalCentiHz: 39502, statusByte: 3, horizontalKhz: 444.4, verticalHz: 395.02, outOfRange: false, unstable: false, stable: true },
+            nvidia: {
+              available: true,
+              displayName: '\\\\.\\DISPLAY1',
+              digitalVibrance: 50,
+              digitalVibranceMin: 0,
+              digitalVibranceMax: 100,
+              digitalVibranceDefault: 50,
+              adaptiveSync: { available: true, disabledInDriver: false, frameSplittingDisabled: false, maxFrameIntervalUs: 0 },
+              customModeCount: 0,
+              activeTrialPresetId: null,
+              trialExpiresAtUtc: null,
+            },
+            gpuLut: { available: true, config: { enabled: false, shadowLift: 0, contrastCurve: 0, gamma: 1.0 }, circadianWarmth: 0, maxDeviationFromIdentity: 0, externallyOverridden: false },
+            mhc2: { available: true, enabled: false, profileFileName: 'KtcZDeck_25M1_sRGB_MHC2.icm', deviceKey: 'MOCK', matrix3x3: [1, 0, 0, 0, 1, 0, 0, 0, 1], note: '当前为显示器原生色域直通' },
+            circadian: { enabled: false, pausedForGame: false, nightFactor: 0, targetBrightness: 76, targetWarmth: 0, phaseLabel: '日间', lastAppliedAt: null },
+            selfHeal: { enabled: true, autoApplyOnStartup: true, lastHealAt: null, lastHealReason: null, lastHealProfileName: null, lastHealMismatchCount: 0, totalHealCount: 0 },
+            currentMode: { width: 1920, height: 1080, refreshHz: 400, bitsPerPel: 32, fixedOutput: 0 },
+            alerts: [{ code: 'healthy', severity: 'ok', title: 'DisplayPort 链路与驱动状态健康', detail: '原生 1920×1080 @ 399.57 Hz · 8 bpc RGB' }],
+            isGpuScaled43: false,
+            bandwidthGbps: 22.44,
+          },
+          qftPresets: [],
+          modePresets: [],
+        } as TResult;
+      }
+
+      case 'display.setGpuVibrance':
+      case 'display.setGpuLut':
+      case 'display.resetGpuLut':
+      case 'display.setMhc2Srgb':
+      case 'display.applyMode':
+      case 'display.restoreNativeMode':
+      case 'display.qftStartTrial':
+      case 'display.qftConfirmTrial':
+      case 'display.qftRevertTrial':
+      case 'display.setCircadian':
+        return { ok: true, message: 'Mock 模式已受理', ...(await this.invoke('display.getLinkHealth')) } as TResult;
+
       case 'diagnostics.getAppLogs':
         return {
           lines: [
@@ -997,6 +1066,9 @@ class MockHardwareBridge implements HardwareBridge {
     if (s.colorTempRed !== undefined) this.features.colorTempRed = s.colorTempRed;
     if (s.colorTempGreen !== undefined) this.features.colorTempGreen = s.colorTempGreen;
     if (s.colorTempBlue !== undefined) this.features.colorTempBlue = s.colorTempBlue;
+    if (s.blackLevelRed !== undefined) this.features.blackLevelRed = s.blackLevelRed;
+    if (s.blackLevelGreen !== undefined) this.features.blackLevelGreen = s.blackLevelGreen;
+    if (s.blackLevelBlue !== undefined) this.features.blackLevelBlue = s.blackLevelBlue;
     if (s.gamma !== undefined) this.features.gamma = s.gamma;
     if (s.blueLightFilter !== undefined) this.features.blueLightFilter = s.blueLightFilter;
     if (s.brightness !== undefined) this.features.brightness = s.brightness;

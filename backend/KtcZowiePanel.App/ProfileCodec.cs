@@ -8,12 +8,18 @@ using KtcZowiePanel.Core.Protocol;
 
 namespace KtcZowiePanel.App;
 
+internal sealed record ProfileGpuExtensions(int? GpuVibrance, GpuLutConfig? GpuLut, bool? DesktopMhc2Srgb);
+
 internal static class ProfileCodec
 {
     private const string Prefix = "KTCZ1:";
     private const int MaxJsonBytes = 128 * 1024;
     private static readonly HashSet<string> ProfileKeys = typeof(ProfileSnapshot).GetProperties()
         .Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name)).ToHashSet(StringComparer.Ordinal);
+    private static readonly HashSet<string> GpuExtensionKeys = new(StringComparer.Ordinal)
+    {
+        "gpuVibrance", "gpuLut", "desktopMhc2Srgb"
+    };
     private sealed record SharedSettings(string Format, string Model, string Name, string? GameTag,
         string? Description, string? Author, JsonElement Settings);
 
@@ -39,6 +45,11 @@ internal static class ProfileCodec
         foreach (var item in settings.EnumerateObject())
         {
             if (!keys.Add(item.Name)) throw PanelException.Invalid($"配置参数重复：{item.Name}");
+            if (GpuExtensionKeys.Contains(item.Name))
+            {
+                ValidateGpuExtension(item.Name, item.Value);
+                continue;
+            }
             if (!ProfileKeys.Contains(item.Name)) throw PanelException.Invalid($"配置不支持此字段：{item.Name}");
             if (item.Name is "sixAxisHue" or "sixAxisSaturation")
             {
@@ -59,6 +70,41 @@ internal static class ProfileCodec
         if (settings.TryGetProperty("mprt", out var mprtNode) && mprtNode.ValueKind == JsonValueKind.True &&
             settings.TryGetProperty("adaptiveSync", out var vrrNode) && vrrNode.ValueKind == JsonValueKind.True)
             throw PanelException.Invalid("MPRT 与 Adaptive-Sync（VRR）在硬件上互斥，不能同时开启。");
+    }
+
+    private static void ValidateGpuExtension(string name, JsonElement node)
+    {
+        if (node.ValueKind == JsonValueKind.Null) return;
+        switch (name)
+        {
+            case "gpuVibrance":
+                if (node.ValueKind != JsonValueKind.Number || !node.TryGetInt32(out int dv) || dv < 0 || dv > 100)
+                    throw PanelException.Invalid("gpuVibrance 必须为 0–100 的整数。");
+                break;
+            case "desktopMhc2Srgb":
+                if (node.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw PanelException.Invalid("desktopMhc2Srgb 必须为布尔值。");
+                break;
+            case "gpuLut":
+                if (node.ValueKind != JsonValueKind.Object)
+                    throw PanelException.Invalid("gpuLut 必须为对象。");
+                var lut = node.Deserialize<GpuLutConfig>(PanelJson.Wire);
+                if (lut == null || lut.ShadowLift is < 0 or > 30 || lut.ContrastCurve is < -20 or > 30 || lut.Gamma is < 0.75 or > 1.35)
+                    throw PanelException.Invalid("gpuLut 参数超出合法范围（shadowLift 0–30，contrastCurve -20–30，gamma 0.75–1.35）。");
+                break;
+        }
+    }
+
+    public static ProfileGpuExtensions ExtractGpuExtensions(JsonElement settings)
+    {
+        if (settings.ValueKind != JsonValueKind.Object) return new(null, null, null);
+        int? dvc = settings.TryGetProperty("gpuVibrance", out var dvNode) && dvNode.ValueKind == JsonValueKind.Number && dvNode.TryGetInt32(out int v)
+            ? Math.Clamp(v, 0, 100) : null;
+        GpuLutConfig? lut = settings.TryGetProperty("gpuLut", out var lutNode) && lutNode.ValueKind == JsonValueKind.Object
+            ? lutNode.Deserialize<GpuLutConfig>(PanelJson.Wire) : null;
+        bool? mhc2 = settings.TryGetProperty("desktopMhc2Srgb", out var mhcNode) && mhcNode.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? mhcNode.GetBoolean() : null;
+        return new(dvc, lut, mhc2);
     }
 
     private static void CheckValue(string key, JsonElement node)
@@ -82,12 +128,18 @@ internal static class ProfileCodec
         return settings.Deserialize<ProfileSnapshot>(PanelJson.Wire)!;
     }
 
-    public static JsonElement FromHardware(ProfileSnapshot snapshot)
+    public static JsonElement FromHardware(ProfileSnapshot snapshot, ProfileGpuExtensions? gpuExt = null)
     {
         var fields = JsonSerializer.SerializeToNode(snapshot, PanelJson.Wire)!.AsObject();
         foreach (var key in fields.Where(pair => pair.Value is null && pair.Key != "overdriveUser").Select(pair => pair.Key).ToArray())
             fields.Remove(key);
         SanitizeObject(fields);
+        if (gpuExt != null)
+        {
+            if (gpuExt.GpuVibrance.HasValue) fields["gpuVibrance"] = JsonValue.Create(Math.Clamp(gpuExt.GpuVibrance.Value, 0, 100));
+            if (gpuExt.GpuLut != null && !gpuExt.GpuLut.IsIdentity) fields["gpuLut"] = JsonSerializer.SerializeToNode(gpuExt.GpuLut, PanelJson.Wire);
+            if (gpuExt.DesktopMhc2Srgb.HasValue) fields["desktopMhc2Srgb"] = JsonValue.Create(gpuExt.DesktopMhc2Srgb.Value);
+        }
         return JsonSerializer.SerializeToElement(fields, PanelJson.Wire);
     }
 
@@ -132,7 +184,7 @@ internal static class ProfileCodec
         {
             var key = field.Key.Split('.');
             if (!ProfileKeys.Contains(key[0])) continue;
-            if (field.Key == "overdriveUser" && settings["overdrive"]?.GetValue<int>() != 6) continue;
+            if (field.Key == "overdriveUser") continue; // KTC 25M1 firmware does not expose 0xBF for DDC readback.
             var reading = await monitor.RawVcpGetAsync(field.Code, ct);
             JsonNode? value = field.IsBoolean ? JsonValue.Create(reading.Current != 0) : JsonValue.Create(reading.Current);
             if (key.Length == 1) settings[key[0]] = value;

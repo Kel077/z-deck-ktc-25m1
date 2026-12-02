@@ -8,7 +8,7 @@ import {
 import { vibranceOf } from './HardwareControls';
 import { PROFILE_FIELDS } from './shareInput';
 
-type ScalarKey = Exclude<keyof ProfileSnapshot, 'sixAxisSaturation' | 'sixAxisHue'>;
+type ScalarKey = Exclude<keyof ProfileSnapshot, 'sixAxisSaturation' | 'sixAxisHue' | 'gpuVibrance' | 'gpuLut' | 'desktopMhc2Srgb'>;
 const scalarKeys = Object.keys(PROFILE_FIELDS) as ScalarKey[];
 
 function format(key: ScalarKey, value: number | boolean | null, modes: Record<string, string>): string {
@@ -37,6 +37,16 @@ function compareSnapshot(target: ProfileSnapshot, current: MonitorFeatures, mode
       rows.push({ key: group + '.' + meta.channel, label: meta.label + (group === 'sixAxisHue' ? ' 色相' : ' 饱和度'),
         hex: group === 'sixAxisHue' ? meta.hueVcp : meta.satVcp, current: String(before), target: String(value), changed: before !== value });
     }
+  }
+  if (target.gpuVibrance != null) {
+    rows.push({ key: 'gpuVibrance', label: 'NVIDIA 数字振动', hex: 'NVAPI', current: '显卡侧', target: String(target.gpuVibrance), changed: true });
+  }
+  if (target.desktopMhc2Srgb != null) {
+    rows.push({ key: 'desktopMhc2Srgb', label: '桌面真 sRGB (MHC2)', hex: 'WCS', current: '系统侧', target: target.desktopMhc2Srgb ? 'ON' : 'OFF', changed: true });
+  }
+  if (target.gpuLut?.enabled) {
+    rows.push({ key: 'gpuLut', label: 'GPU 1D LUT 曲线', hex: 'GDI', current: '显卡侧',
+      target: `提亮 ${target.gpuLut.shadowLift} / S ${target.gpuLut.contrastCurve} / γ${target.gpuLut.gamma.toFixed(2)}`, changed: true });
   }
   return rows.sort((a, b) => Number(b.changed) - Number(a.changed));
 }

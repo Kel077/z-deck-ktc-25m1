@@ -64,7 +64,7 @@ internal sealed class FakeDdcTransport : IDdcTransport
         int current = code switch
         {
             0xDC => 2, 0x10 => 80, 0x12 => 50, 0x2E => 65, 0x87 => 6, 0xE0 => 3, 0xE1 => 1,
-            0x14 => 4, 0x16 => 43, 0x18 => 44, 0x1A => 50, 0x72 => 4, 0xC0 => 688,
+            0x14 => 4, 0x16 => 43, 0x18 => 44, 0x1A => 50, 0x6C or 0x6E or 0x70 => 50, 0x72 => 4, 0xC0 => 688,
             0x7C => 144, 0xAE => 39502, 0x22 => 1920, 0x32 => 1080, 0x60 => 0,
             0xBD => monitor == Ktc ? 1428 : 0, >= 0x59 and <= 0x5E => 100, >= 0x9B and <= 0xA0 => 60,
             _ => field.Min
@@ -95,6 +95,8 @@ internal sealed class FakeDdcTransport : IDdcTransport
     }
 
     private void Command(DdcMonitor d, byte code) => Call(d, "RESET", code, 1, call => { AfterWrite?.Invoke(call); return true; });
+    internal MonitorTimingReport? TimingReportValue { get; set; } = new(44440, 39502, 0x03);
+    public MonitorTimingReport? GetTimingReport(DdcMonitor monitor) => TimingReportValue;
     public void Dispose() => Disposed = true;
 }
 

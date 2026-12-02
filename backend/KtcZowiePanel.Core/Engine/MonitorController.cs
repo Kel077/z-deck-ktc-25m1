@@ -146,6 +146,44 @@ public sealed partial class MonitorController : IMonitorController
 
     public void RequestRediscover() => _needsRediscovery = true;
 
+    public void InvalidateFreshCache() =>
+        Interlocked.Exchange(ref _idleInvalidatedAt, Stopwatch.GetTimestamp());
+
+    public Task<MonitorTimingReport?> GetTimingReportAsync(CancellationToken ct = default) =>
+        _bus.Enqueue(token =>
+        {
+            if (_device is not { HasPhysicalHandle: true }) return (MonitorTimingReport?)null;
+            try
+            {
+                return _bus.Transfer(() => _transport.GetTimingReport(Device), token, maxAttempts: 1, isRead: true,
+                    onRetryableFailure: ex => TryReopenHandleInPlace(ex, token));
+            }
+            catch (Exception ex) when (IsBusFailure(ex)) { return null; }
+        }, ct);
+
+    public Task<MonitorIdentity> RefreshDisplayInfoAsync(CancellationToken ct = default) =>
+        _bus.Enqueue(_ =>
+        {
+            if (_device == null) return CurrentMonitor;
+            var info = _display.GetDisplayInfo(_device);
+            var updated = info with
+            {
+                DdcAvailable = _monitor.DdcAvailable,
+                CapabilitiesRaw = _monitor.CapabilitiesRaw,
+                UsageHours = _monitor.UsageHours,
+                IsKtc25M1 = _monitor.IsKtc25M1,
+                ModelName = _monitor.ModelName,
+                DisplayTitle = _monitor.DisplayTitle,
+                Manufacturer = _monitor.Manufacturer
+            };
+            if (updated != _monitor)
+            {
+                _monitor = updated;
+                Publish();
+            }
+            return CurrentMonitor;
+        }, ct);
+
     public void SeedCachedCapabilities(string monitorId, string? capabilitiesRaw)
     {
         if (string.IsNullOrWhiteSpace(monitorId) || string.IsNullOrWhiteSpace(capabilitiesRaw)) return;

@@ -84,7 +84,7 @@ export function OverdriveControls() {
     {f.overdrive === 6 && (f.overdriveUser !== null
       ? <SliderRow {...hw.slider('overdriveUser')} label="User OD" subLabel="自定义响应速度" value={f.overdriveUser} />
       : <div className="zd-row"><div className="zd-callout"><Info size={14} />
-          <span className="min-w-0">当前 25M1 固件未开放 <code className="zd-vcp">0xBF</code> DDC/CI 接口；已切入 User 档，0–100 精细数值请在显示器实体 OSD 微调。</span>
+          <span className="min-w-0">实测 25M1 固件不支持 <code className="zd-vcp">0xBF</code> DDC 回读（写入无法验证）；已切入 User 档，0–100 精细数值请在实体 OSD 微调。</span>
           <button type="button" className="zd-btn zd-small ml-auto" onClick={() => void syncAll(true)}>重新探测</button>
         </div></div>)}
   </>;

@@ -4,6 +4,14 @@ namespace KtcZowiePanel.Core.Transport;
 
 public sealed record DdcMonitor(string DevicePath, string DeviceId, string Description, int PhysicalIndex, bool HasPhysicalHandle);
 public readonly record struct VcpReading(int Current, int Max, int Type);
+public readonly record struct MonitorTimingReport(int HorizontalRaw, int VerticalCentiHz, byte StatusByte)
+{
+    public double HorizontalKhz => Math.Round(HorizontalRaw / 100.0, 2);
+    public double VerticalHz => Math.Round(VerticalCentiHz / 100.0, 2);
+    public bool OutOfRange => (StatusByte & 0x80) != 0;
+    public bool Unstable => (StatusByte & 0x40) != 0;
+    public bool Stable => !OutOfRange && !Unstable;
+}
 
 public interface IDdcTransport : IDisposable
 {
@@ -14,6 +22,7 @@ public interface IDdcTransport : IDisposable
     string ReadCapabilities(DdcMonitor monitor, uint length);
     void ResetCurrentMode(DdcMonitor monitor);
     void FactoryReset(DdcMonitor monitor, bool confirmed);
+    MonitorTimingReport? GetTimingReport(DdcMonitor monitor) => null;
 }
 
 public interface IDisplayInfoProvider
