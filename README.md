@@ -26,14 +26,14 @@
 
 <br/>
 
-## 宣传短片（74s · 1080p 60fps · 原创配乐）
+## 宣传短片（73s · 1080p 60fps · 134 BPM 原创电竞配乐）
 
 <div align="center">
   <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/download/v1.0.0/zdeck-promo-1080p60.mp4">
     <img src="assets/screenshots/promo-poster.jpg" alt="Z-Deck · KTC 25M1 宣传片封面" width="960" />
   </a>
   <p>
-    <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/download/v1.0.0/zdeck-promo-1080p60.mp4"><strong>观看 / 下载 1080p 60fps 珍藏版（22 MB）</strong></a>
+    <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/download/v1.0.0/zdeck-promo-1080p60.mp4"><strong>观看 / 下载 1080p 60fps 珍藏版（39 MB）</strong></a>
     &nbsp;·&nbsp;
     <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/download/v1.0.0/zdeck-promo-720p.mp4">720p 轻量版（9 MB）</a>
     &nbsp;·&nbsp;
