@@ -1,0 +1,25 @@
+# Build outputs & dependencies
+dist/
+backend/**/bin/
+backend/**/obj/
+backend/KtcZowiePanel.App/wwwroot/
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Internal notes, private deployment scripts & promo workspace
+docs/
+scripts/deploy-*.sh
+promo/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.user
+*.suo
+*.tmp
+*.bak
+*.corrupt-*
+.vs/
+.vscode/
+.idea/

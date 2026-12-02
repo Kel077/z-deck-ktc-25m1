@@ -1,0 +1,77 @@
+import { useState } from 'react';
+import { useMonitor } from '../../store/MonitorContext';
+import {
+  ASPECT_RATIO_OPTIONS, COLOR_SPACE_OPTIONS, COLOR_TEMP_OPTIONS, DEFAULT_DISPLAY_MODE_LABELS,
+  FEATURE_LABELS_ZH, FEATURE_VCP_HEX, GAMMA_OPTIONS, OVERDRIVE_OPTIONS, SIX_AXIS_META,
+  type MonitorFeatures, type ProfileSnapshot,
+} from '../../types/ipc';
+import { vibranceOf } from './HardwareControls';
+import { PROFILE_FIELDS } from './shareInput';
+
+type ScalarKey = Exclude<keyof ProfileSnapshot, 'sixAxisSaturation' | 'sixAxisHue'>;
+const scalarKeys = Object.keys(PROFILE_FIELDS) as ScalarKey[];
+
+function format(key: ScalarKey, value: number | boolean | null, modes: Record<string, string>): string {
+  if (value === null) return '无读数';
+  if (typeof value === 'boolean') return value ? 'ON' : 'OFF';
+  if (key === 'displayMode') return '#' + value + ' ' + (modes[value] ?? '');
+  const enums = { overdrive: OVERDRIVE_OPTIONS, gamma: GAMMA_OPTIONS, colorTemp: COLOR_TEMP_OPTIONS,
+    colorSpace: COLOR_SPACE_OPTIONS, aspectRatio: ASPECT_RATIO_OPTIONS };
+  if (key in enums) return enums[key as keyof typeof enums].find(o => o.value === value)?.label ?? String(value);
+  return String(value);
+}
+
+function compareSnapshot(target: ProfileSnapshot, current: MonitorFeatures, modes: Record<string, string>) {
+  const rows: { key: string; label: string; hex?: string; current: string; target: string; changed: boolean }[] = [];
+  for (const key of scalarKeys) {
+    const value = target[key];
+    if (value == null) continue; // A missing/inactive User OD is not a requested register write.
+    rows.push({ key, label: FEATURE_LABELS_ZH[key], hex: FEATURE_VCP_HEX[key],
+      current: format(key, current[key], modes), target: format(key, value, modes), changed: current[key] !== value });
+  }
+  for (const group of ['sixAxisSaturation', 'sixAxisHue'] as const) {
+    for (const meta of SIX_AXIS_META) {
+      const value = target[group]?.[meta.channel];
+      if (value == null) continue;
+      const before = current[group][meta.channel];
+      rows.push({ key: group + '.' + meta.channel, label: meta.label + (group === 'sixAxisHue' ? ' 色相' : ' 饱和度'),
+        hex: group === 'sixAxisHue' ? meta.hueVcp : meta.satVcp, current: String(before), target: String(value), changed: before !== value });
+    }
+  }
+  return rows.sort((a, b) => Number(b.changed) - Number(a.changed));
+}
+
+export function ProfileDiff({ settings }: { settings: ProfileSnapshot }) {
+  const { features, preferences, busyKeys, telemetry, monitor } = useMonitor();
+  const [onlyChanges, setOnlyChanges] = useState(false);
+  if (!features || !monitor?.connected) return <p className="zd-empty">等待读取当前显示器参数</p>;
+  const rows = compareSnapshot(settings, features, { ...DEFAULT_DISPLAY_MODE_LABELS, ...preferences?.displayModeLabels });
+  const changes = rows.filter(row => row.changed);
+  const visible = onlyChanges ? changes : rows;
+  return <div>
+    <div className="zd-diff-summary">
+      <span>{busyKeys.size || telemetry?.syncState === 'syncing' ? '等待硬件回读' : '当前 → 目标'}<b>{changes.length} / {rows.length}</b> 项变化</span>
+      <label className="zd-check"><input type="checkbox" checked={onlyChanges} onChange={e => setOnlyChanges(e.target.checked)} />仅差异</label>
+    </div>
+    {visible.length ? <div className="zd-table-wrap"><table className="zd-table" aria-label="当前硬件与目标配置参数对比">
+      <thead><tr><th>硬件参数</th><th>当前</th><th aria-label="方向" className="arrow"></th><th>目标</th></tr></thead>
+      <tbody>{visible.map(row => <tr key={row.key} className={row.changed ? 'changed' : ''}>
+        <td title={row.key + ' · ' + row.hex}>{row.label}</td><td>{row.current}</td>
+        <td className="arrow">{row.changed ? '→' : '='}</td><td>{row.target}</td>
+      </tr>)}</tbody>
+    </table></div> : <p className="zd-empty">{rows.length ? '当前硬件与此配置一致' : '配置未包含可比较的参数'}</p>}
+  </div>;
+}
+
+export function ProfileMetrics({ settings }: { settings: ProfileSnapshot }) {
+  const vibrance = vibranceOf(settings.sixAxisSaturation);
+  const od = OVERDRIVE_OPTIONS.find(o => o.value === settings.overdrive);
+  const stats = [
+    ['BQ', settings.blackEqualizer], ['Bright', settings.brightness], ['OD', od?.label],
+    ['DAC', settings.mprt === undefined ? null : settings.mprt ? 'ON' : 'OFF'],
+    ['Vibrance', vibrance ? String(vibrance.level) + (vibrance.custom ? '*' : '') : null],
+  ] as const;
+  return <dl className="zd-summary">{stats.map(([label, value]) => <div className="zd-stat" key={label}
+    title={label === 'Vibrance' && vibrance?.custom ? '自定义六轴，显示均值换算等级' : undefined}>
+    <dt>{label}</dt><dd>{value ?? '—'}</dd></div>)}</dl>;
+}

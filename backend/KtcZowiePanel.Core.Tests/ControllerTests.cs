@@ -1,0 +1,216 @@
+using KtcZowiePanel.Core.Engine;
+using KtcZowiePanel.Core.Models;
+using KtcZowiePanel.Core.Transport;
+
+namespace KtcZowiePanel.Core.Tests;
+
+public class ControllerTests
+{
+    [Fact]
+    public async Task FullSyncReadsActualStateAndIdentityWithoutAnyWrites()
+    {
+        await using var rig = await Rig.Open();
+        IMonitorController controller = rig.Controller;
+        Assert.Equal(399.98, controller.CurrentMonitor.RefreshRateHz);
+        Assert.Equal(688, controller.CurrentMonitor.UsageHours);
+        Assert.Contains("(monitor)", controller.CurrentMonitor.CapabilitiesRaw);
+        Assert.Equal("DisplayPort", controller.CurrentMonitor.ConnectorType);
+        Assert.True(controller.CurrentMonitor.DdcAvailable);
+        Assert.Equal("synced", controller.CurrentTelemetry.SyncState);
+        Assert.NotNull(controller.CurrentTelemetry.LastFullSyncAt);
+        Assert.Equal(80, controller.CurrentFeatures.Brightness);
+        Assert.True(controller.CurrentFeatures.Mprt);
+        Assert.Null(controller.CurrentFeatures.OverdriveUser);
+        Assert.Null(controller.CurrentFeatures.InputSource);
+        Assert.Empty(rig.Writes);
+        Assert.DoesNotContain(rig.Device.Calls, c => c.Code is 0x04 or 0x0A or 0xBF);
+        var raw = await controller.RawVcpGetAsync(0x60);
+        Assert.Equal(20672, raw.Max);
+        rig.Device.Set(0x60, 15);
+        rig.Device.Set(0xE0, 6);
+        rig.Device.Fail("GET", 0xBF, 3);
+        var synced = await controller.SyncAllAsync(force: true);
+        Assert.Equal(15, synced.Features.InputSource);
+        Assert.Null(synced.Features.OverdriveUser);
+        synced.Features.SixAxisHue.Red = 0;
+        Assert.Equal(60, controller.CurrentFeatures.SixAxisHue.Red);
+    }
+
+    [Fact]
+    public async Task SelectionPrefersEdidThenPrivateIdOverAnUnrelatedMonitor()
+    {
+        var unknown = new DdcMonitor("DISPLAY2", "unknown", "Generic", 0, true);
+        var ktcById = new DdcMonitor("DISPLAY3", "anonymous", "Generic", 0, true);
+        await using var rig = await Rig.Open(f =>
+        {
+            f.Devices = [unknown, ktcById];
+            f.Set(0xBD, 1428, ktcById.DeviceId, 32224);
+        });
+        Assert.Equal("anonymous", rig.Controller.CurrentMonitor.Id);
+        Assert.True(rig.Controller.CurrentMonitor.IsKtc25M1);
+        Assert.Equal("SKG", rig.Controller.CurrentMonitor.Manufacturer);
+        Assert.DoesNotContain(rig.Device.Calls, c => c.DeviceId == "unknown" && c.Code != 0xBD);
+        rig.Device.Devices = [unknown, FakeDdcTransport.Ktc];
+        var switched = await rig.Controller.SyncAllAsync(force: true);
+        Assert.Equal(FakeDdcTransport.Ktc.DeviceId, switched.Monitor.Id);
+        rig.Device.Devices = [];
+        var unplugged = await rig.Controller.SyncAllAsync(force: true);
+        Assert.False(unplugged.Monitor.Connected);
+        Assert.Equal("disconnected", unplugged.Telemetry.SyncState);
+        Assert.Empty(rig.Writes);
+    }
+
+    [Fact]
+    public async Task FirmwareRefusalGetsTwoVerificationCyclesAndReportsActualContext()
+    {
+        await using var rig = await Rig.Open(f =>
+        {
+            f.Set(0xE9, 1);
+            f.Set(0xF3, 1);
+            f.Accept = c => c.Code != 0x10;
+        });
+        var events = new List<MonitorStateChangedEventArgs>();
+        rig.Controller.StateChanged += (_, e) => events.Add(e);
+        var rejected = await rig.Controller.SetFeatureAsync("brightness", 20);
+        Assert.False(rejected.Accepted);
+        Assert.Equal(80, rejected.ActualValue);
+        Assert.Equal(80, rejected.Features.Brightness);
+        Assert.Equal(20, rejected.RequestedValue);
+        Assert.Equal(2, rig.Writes.Length);
+        var hint = rig.Controller.CurrentTelemetry.HardwareLocks["brightness"];
+        Assert.Equal(rejected.LockedReason, hint.Reason);
+        foreach (var context in new[] { "MPRT", "HDR", "DCR", "#2" }) Assert.Contains(context, hint.Reason);
+        Assert.Contains(events, e => e.Source == "write_verify" && e.Features.Brightness == 80);
+        rig.Device.Accept = _ => true;
+        var accepted = await rig.Controller.SetFeatureAsync("brightness", 30);
+        Assert.True(accepted.Accepted);
+        Assert.Equal(30, rig.Controller.CurrentFeatures.Brightness);
+        Assert.Empty(rig.Controller.CurrentTelemetry.HardwareLocks);
+    }
+
+    [Fact]
+    public async Task SecondSuccessfulVerificationDoesNotLeaveAHardwareLock()
+    {
+        await using var rig = await Rig.Open();
+        int attempts = 0;
+        rig.Device.Accept = _ => ++attempts > 1;
+        var result = await rig.Controller.SetFeatureAsync("contrast", 1);
+        Assert.True(result.Accepted);
+        Assert.Equal(1, result.ActualValue);
+        Assert.Equal(2, attempts);
+        Assert.Empty(rig.Controller.CurrentTelemetry.HardwareLocks);
+    }
+
+    [Fact]
+    public async Task ChangingLockContextExpiresTheOldFirmwareHint()
+    {
+        await using var rig = await Rig.Open(f => f.Accept = c => c.Code != 0x10);
+        await rig.Controller.SetFeatureAsync("brightness", 20);
+        Assert.Contains("MPRT", rig.Controller.CurrentTelemetry.HardwareLocks["brightness"].Reason);
+        await rig.Controller.SetFeatureAsync("mprt", false);
+        Assert.DoesNotContain("brightness", rig.Controller.CurrentTelemetry.HardwareLocks.Keys);
+    }
+
+    [Fact]
+    public async Task InvalidInputReadbackDoesNotReplayAnUnverifiableSourceSwitch()
+    {
+        await using var rig = await Rig.Open(f => f.Accept = c => c.Code != 0x60);
+        var result = await rig.Controller.SetFeatureAsync("inputSource", 17);
+        Assert.False(result.Accepted);
+        Assert.Equal(0, result.ActualValue);
+        Assert.Null(result.Features.InputSource);
+        Assert.Empty(rig.Controller.CurrentTelemetry.HardwareLocks);
+        Assert.Single(rig.Writes);
+    }
+
+    [Fact]
+    public async Task UnknownOverdriveModeNeverProbesTheConditionalUserRegister()
+    {
+        await using var rig = await Rig.Open(f => f.Fail("GET", 0xE0, 3));
+        Assert.Null(rig.Controller.CurrentFeatures.OverdriveUser);
+        Assert.DoesNotContain(rig.Device.Calls, c => c.Code == 0xBF);
+        Assert.Equal("degraded", rig.Controller.CurrentTelemetry.SyncState);
+    }
+
+    [Fact]
+    public async Task CancellingAfterSetStillPublishesVerifiedHardwareValue()
+    {
+        await using var rig = await Rig.Open(timings: Rig.Fast with { VerifyMs = 25 });
+        using var cancel = new CancellationTokenSource();
+        rig.Device.AfterWrite = _ => cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => rig.Controller.SetFeatureAsync("brightness", 20, cancel.Token));
+        await rig.Controller.RawVcpGetAsync(0xC0); // Wait behind the in-flight verification.
+        Assert.Equal(20, rig.Controller.CurrentFeatures.Brightness);
+        Assert.Contains(rig.Controller.GetRecentLogs(), l => l.Op == "VERIFY" && l.ActualValue == 20);
+    }
+
+    [Fact]
+    public async Task MasterWritePublishesVerifiedAndCascadedHardwareValues()
+    {
+        await using var rig = await Rig.Open(f => f.AfterWrite = call =>
+        {
+            if (call.Code == 0xE1) { f.Set(0x10, 42); f.Set(0xCF, 1); }
+        });
+        var events = new List<MonitorStateChangedEventArgs>();
+        rig.Controller.StateChanged += (_, e) => events.Add(e);
+        var result = await rig.Controller.SetFeatureAsync("mprt", false);
+        Assert.True(result.Accepted);
+        Assert.Equal(false, result.ActualValue);
+        Assert.Equal(42, result.Features.Brightness);
+        Assert.True(result.Features.AdaptiveSync);
+        Assert.Equal(new[] { "write_verify", "cascade" }, events.Select(e => e.Source));
+        Assert.Contains("adaptiveSync", events[1].ChangedKeys);
+        Assert.Contains("brightness", events[1].ChangedKeys);
+        Assert.Equal(new[] { "0xCF", "0x10", "0xF3", "0xE9", "0xE0" },
+            rig.Controller.GetRecentLogs().Where(l => l.Op == "CASCADE").Select(l => l.VcpHex));
+    }
+
+    [Theory]
+    [InlineData(0x04)]
+    [InlineData(0xD6)]
+    [InlineData(0x0A)]
+    [InlineData(0xBD)]
+    [InlineData(0x01)]
+    [InlineData(0xCC)]
+    public async Task RawDiagnosticWritesEnforceTheAllowlist(byte code)
+    {
+        await using var rig = await Rig.Open();
+        var raw = await rig.Controller.RawVcpSetAsync(code, 1);
+        Assert.False(raw.Ok);
+        Assert.NotNull(raw.Error);
+        Assert.Empty(rig.Writes);
+    }
+
+    [Fact]
+    public async Task OnlyConfirmedDedicatedResetCanWriteFactoryCode()
+    {
+        await using var rig = await Rig.Open(f => f.AfterWrite = call => f.Set(0x10, 17));
+        await Assert.ThrowsAsync<ArgumentException>(() => rig.Controller.FactoryResetAsync(false));
+        await Assert.ThrowsAsync<ArgumentException>(() => rig.Controller.SetFeatureAsync("factoryReset", 1));
+        Assert.Empty(rig.Writes);
+        var reset = await rig.Controller.FactoryResetAsync(true); // Fake transport only.
+        Assert.Equal(17, reset.Brightness);
+        Assert.Equal("RESET", Assert.Single(rig.Writes).Op);
+        Assert.Equal(0x04, rig.Writes[0].Code);
+        Assert.Contains(rig.Controller.GetRecentLogs(), l => l.Op == "CASCADE" && l.VcpHex == "0xC0");
+        await rig.Controller.ResetCurrentModeAsync();
+        Assert.Equal(0x0A, rig.Writes[1].Code);
+    }
+
+    [Fact]
+    public async Task RejectsInvalidStepsAndRangesBeforeTouchingTheBus()
+    {
+        await using var rig = await Rig.Open();
+        rig.Device.Calls.Clear();
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => rig.Controller.SetFeatureAsync("blackEqualizer", 64));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => rig.Controller.SetFeatureAsync("inputSource", 0));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => rig.Controller.SetFeatureAsync("gameTimer", 6));
+        var bad = await rig.Controller.RawVcpSetAsync(0xFB, 1);
+        Assert.False(bad.Ok);
+        Assert.Empty(rig.Device.Calls);
+        var good = await rig.Controller.RawVcpSetAsync(0xFB, 25);
+        Assert.True(good.Ok);
+        Assert.Equal(25, good.ReadbackCurrent);
+        Assert.Equal(25, rig.Controller.CurrentFeatures.BlueLightFilter);
+    }
+}
