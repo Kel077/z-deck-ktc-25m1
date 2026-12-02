@@ -11,7 +11,8 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Display-KTC%2025M1%20(400Hz)-007AFF?style=flat-square" alt="KTC 25M1 400Hz" />
+  <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Release-v1.0.0%20Download-007AFF?style=flat-square" alt="Release v1.0.0" /></a>
+  <img src="https://img.shields.io/badge/Display-KTC%2025M1%20(400Hz)-1D1D1F?style=flat-square" alt="KTC 25M1 400Hz" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1D1D1F?style=flat-square" alt="Windows 10/11 x64" />
   <img src="https://img.shields.io/badge/Stack-.NET%208%20%2B%20WebView2%20%2B%20React%2018-34C759?style=flat-square" alt="Tech Stack" />
   <img src="https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0-FF9500?style=flat-square" alt="PolyForm Noncommercial 1.0" />
@@ -24,6 +25,23 @@
 </div>
 
 <br/>
+
+## Launch Film (74s · 1080p 60fps · Original Soundtrack)
+
+<div align="center">
+  <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/download/v1.0.0/zdeck-promo-1080p60.mp4">
+    <img src="assets/screenshots/promo-poster.jpg" alt="Z-Deck · KTC 25M1 Promo Poster" width="960" />
+  </a>
+  <p>
+    <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/download/v1.0.0/zdeck-promo-1080p60.mp4"><strong>Watch / Download 1080p 60fps Master (22 MB)</strong></a>
+    &nbsp;·&nbsp;
+    <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/download/v1.0.0/zdeck-promo-720p.mp4">720p Web Edition (9 MB)</a>
+    &nbsp;·&nbsp;
+    <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/tag/v1.0.0">Download Portable Windows Build (v1.0.0)</a>
+  </p>
+</div>
+
+---
 
 ## Why Z-Deck?
 
