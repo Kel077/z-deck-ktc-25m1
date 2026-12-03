@@ -25,7 +25,7 @@ internal sealed class Mhc2ProfileService : IDisposable
     private static readonly byte[] Calibration = BuildMhc2IccBytes();
     public static readonly string ProfileFileName = $"{ProfileStem}_{Convert.ToHexString(SHA256.HashData(Calibration))[..12]}.icm";
 
-    // KTC 25M1 (SKG2513) live EDID primaries from Tianchi
+    // KTC 25M1 (SKG2513) live EDID primaries verified on hardware
     public const double DefaultRx = 0.6543, DefaultRy = 0.3330;
     public const double DefaultGx = 0.3242, DefaultGy = 0.6250;
     public const double DefaultBx = 0.1572, DefaultBy = 0.0752;

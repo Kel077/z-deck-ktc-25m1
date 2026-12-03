@@ -308,7 +308,7 @@ internal sealed class NvApiService : IDisposable
             }
             catch (Exception ex) { AppLogger.Warn("QFT", $"RevertCustomDisplayTrial threw: {ex.Message}"); }
         }
-        // Guaranteed fallback verified on Tianchi RTX 5090: restores native registry timing even when NVAPI Revert returns NVAPI_ERROR.
+        // Guaranteed fallback verified on RTX 5090: restores native registry timing even when NVAPI Revert returns NVAPI_ERROR.
         DisplayModeService.RestoreRegistryMode(gdiDeviceName);
     }
 

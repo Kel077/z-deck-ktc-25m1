@@ -7,6 +7,10 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>KtcZDeck</AssemblyName>
     <RootNamespace>KtcZowiePanel.App</RootNamespace>
+    <Version>1.1.0</Version>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <FileVersion>1.1.0.0</FileVersion>
+    <Product>Z-Deck for KTC 25M1</Product>
     <ApplicationIcon>Assets\KtcZDeck.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

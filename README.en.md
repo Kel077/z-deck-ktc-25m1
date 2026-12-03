@@ -11,7 +11,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Release-v1.0.0%20Download-007AFF?style=flat-square" alt="Release v1.0.0" /></a>
+  <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/Release-v1.1.0%20Download-007AFF?style=flat-square" alt="Release v1.1.0" /></a>
   <img src="https://img.shields.io/badge/Display-KTC%2025M1%20(400Hz)-1D1D1F?style=flat-square" alt="KTC 25M1 400Hz" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1D1D1F?style=flat-square" alt="Windows 10/11 x64" />
   <img src="https://img.shields.io/badge/Stack-.NET%208%20%2B%20WebView2%20%2B%20React%2018-34C759?style=flat-square" alt="Tech Stack" />
@@ -37,7 +37,7 @@
     &nbsp;·&nbsp;
     <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/download/v1.0.0/zdeck-promo-720p.mp4">720p Web Edition (9 MB)</a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/tag/v1.0.0">Download Portable Windows Build (v1.0.0)</a>
+    <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/tag/v1.1.0">Download Portable Windows Build (v1.1.0)</a>
   </p>
 </div>
 
@@ -65,9 +65,10 @@ The **KTC Master 25M1** is a high-performance 24.1" 400Hz Fast-TN competitive ga
 | **Auto Game Mode** | Zero-polling `SetWinEventHook` foreground tracking automatically switches profiles for CS2, VALORANT, or custom `.exe` rules and restores a clean desktop profile on exit. Triggers only on genuine **context transitions** (Desktop ↔ Game, Game A ↔ Game B), never overwriting manual or physical selections. |
 | **400Hz Anti-Blackout Quiet Shield** | Unified `4.0s` DDC quiet window across process switches, display mode changes (`WM_DISPLAYCHANGE`), sleep/resume, and `0xE3` overclock toggles; auto-rediscovers handles after wake/reconnect even while minimized to tray. |
 | **Zero-Interference Fullscreen Design** | WebView2 runs with `--disable-gpu --disable-gpu-compositing` to avoid GPU contention with high-FPS titles; detects exclusive (`QUNS 2/3/4`) and borderless fullscreen games to suppress HUD overlays. |
-| **Hardware-Tuned Presets** | Ships with 3 haze-free high-contrast CS2 presets (Gamma 2.4 + vivid 6-axis saturation, fully preserving physical OSD `DAC 80–100` bright backlight strobing), 1 clean daily desktop preset, and 1 VALORANT preset—while safeguarding user edits and deleted built-ins across updates. |
-| **Share Code Ecosystem & Live Preview** | Export/import compact `KTCZ1:` share codes (Gzip + Base64URL with decompression-bomb protection) or `.ktcz` JSON files; inspect parameter-by-parameter diffs, run live hardware previews, commit changes, or safely revert. |
-| **macOS Light Frosted Glass UI** | Zero Tailwind overhead, custom lightweight CSS and light SVG charts (tone curve, 6-axis radar, crosshair preview), true edge-to-edge borderless Win11 window (~`70 MB` resident memory). |
+| **Beyond-Factory Display Pro (v1.1)** | Built-in **RAM Profile Self-Heal** (auto-replays volatile 25M1 DDC registers after mode/timing switches or wake), DP link health monitoring, NVAPI Digital Vibrance (FACEIT-safe), QFT 240/300/360/120 Hz timing manager with 15s auto-rollback, zero-blackout 4:3 GPU stretch, Windows MHC2 hardware true sRGB (bypassing firmware sRGB locks & forced MPRT), 16-bit GPU 1D LUT, smooth circadian ramp, and MCCS RGB Black Level (`0x6C/0x6E/0x70`). |
+| **8 Hardware-Tuned & Flagship Presets** | Ships with 3 haze-free high-contrast CS2 presets (Gamma 2.4 + vivid 6-axis saturation, preserving OSD `DAC 80–100`), 1 daily desktop preset, 1 VALORANT preset, and **3 Beyond-Factory Flagship Presets** (Hybrid CS2 Shadow Hunter, Desktop True sRGB via MHC2, Deep-Black SDR Cinema)—safeguarding user edits across updates. |
+| **Share Code Ecosystem & Live Preview** | Export/import compact `KTCZ1:` share codes (Gzip + Base64URL with decompression-bomb protection) or `.ktcz` JSON files; inspect parameter-by-parameter diffs, run live hardware + GPU previews (DVC / LUT / MHC2), commit changes, or safely revert. |
+| **macOS Light Frosted Glass UI** | Zero Tailwind overhead, custom lightweight CSS and light SVG charts (tone curve, 6-axis radar, crosshair preview), true edge-to-edge borderless Win11 window; automatically releases WebView2 processes when hidden to tray (~`65–85 MB` single-process footprint). |
 
 ---
 
@@ -140,7 +141,7 @@ cd ..
 New-Item -ItemType Directory -Force backend\KtcZowiePanel.App\wwwroot | Out-Null
 Copy-Item -Recurse -Force frontend\dist\* backend\KtcZowiePanel.App\wwwroot\
 
-# 2. Run the automated backend test suite (76 tests)
+# 2. Run the automated backend test suite (87 tests)
 dotnet test backend\KtcZowiePanel.sln -c Release
 
 # 3. Publish the Windows desktop app and diagnostic CLI
@@ -166,10 +167,12 @@ Launch `dist/win-x64/KtcZDeck/KtcZDeck.exe` to start the desktop control center,
 │   └── screenshots/                # High-DPI UI screenshots for documentation
 ├── backend/
 │   ├── KtcZowiePanel.Core/         # Pure DDC/CI engine, serialized scheduler, VCP map & OSD sync
-│   ├── KtcZowiePanel.Core.Tests/   # xUnit automated test suite (76 concurrency & hardware tests)
-│   ├── KtcZowiePanel.App/          # WinForms + WebView2 host, tray, HUD, hotkeys & Auto Game Mode
+│   ├── KtcZowiePanel.Core.Tests/   # xUnit automated test suite (87 concurrency, hardware & flagship preset tests)
+│   ├── KtcZowiePanel.App/          # WinForms + WebView2 host, tray, HUD, hotkeys, Auto Game Mode & Display Pro
 │   └── KtcZowiePanel.Cli/          # Command-line monitor probe & VCP diagnostic CLI
-├── frontend/                       # React 18 + TypeScript + Vite light macOS frosted glass UI
+├── frontend/                       # React 19 + TypeScript + Vite light macOS frosted glass UI
+├── shared/
+│   └── built-in-profiles.json      # Single source of truth for all 8 built-in presets
 ├── scripts/
 │   └── build-all.sh                # Cross-platform build & packaging script
 ├── LICENSE                         # PolyForm Noncommercial License 1.0.0 + Commercial Notice

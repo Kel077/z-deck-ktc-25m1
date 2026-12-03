@@ -11,7 +11,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Release-v1.0.0%20绿色版下载-007AFF?style=flat-square" alt="Release v1.0.0" /></a>
+  <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/Release-v1.1.0%20绿色版下载-007AFF?style=flat-square" alt="Release v1.1.0" /></a>
   <img src="https://img.shields.io/badge/Display-KTC%2025M1%20(400Hz)-1D1D1F?style=flat-square" alt="KTC 25M1 400Hz" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-1D1D1F?style=flat-square" alt="Windows 10/11 x64" />
   <img src="https://img.shields.io/badge/Stack-.NET%208%20%2B%20WebView2%20%2B%20React%2018-34C759?style=flat-square" alt="Tech Stack" />
@@ -37,7 +37,7 @@
     &nbsp;·&nbsp;
     <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/download/v1.0.0/zdeck-promo-720p.mp4">720p 轻量版（9 MB）</a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/tag/v1.0.0">前往 Release v1.0.0 下载绿色免编译包</a>
+    <a href="https://github.com/Kel077/z-deck-ktc-25m1/releases/tag/v1.1.0">前往 Release v1.1.0 下载绿色免编译包</a>
   </p>
 </div>
 
@@ -65,9 +65,10 @@
 | **游戏跟随（Auto Game Mode）** | 基于 `SetWinEventHook` 零轮询监听前台进程，自动按规则切换 CS2 / VALORANT 等游戏配置，返回桌面后恢复日常清透配置；仅在**上下文跃迁**（桌面↔游戏、游戏A↔游戏B）时触发，绝不覆盖你的手动或物理按键选择。 |
 | **400Hz 防黑屏静默护盾** | 统一维护 `4.0s` DDC 静默保护窗：覆盖进程切换、分辨率/显示模式变化（`WM_DISPLAYCHANGE`）、系统睡眠唤醒与 `0xE3` 超频切换；休眠唤醒或热插拔后在托盘模式自动轻量重连自愈。 |
 | **全屏零打扰设计** | WebView2 固定启用 `--disable-gpu --disable-gpu-compositing`，不与显卡高帧游戏争抢 GPU 合成通道；自动识别独占全屏（`QUNS 2/3/4`）与无边框全屏游戏，避免 HUD 叠加打断高刷画面。 |
-| **职业实战内置预设** | 内置 3 套实测去雾高对比 CS2 槽位预设（Gamma 2.4 + 六轴高饱和，兼容实体 OSD `DAC 80–100` 高亮频闪）、1 套清透自然桌面办公预设与 1 套 VALORANT 预设；支持用户修改保护与删除记录，未来版本不会覆盖你的个性化调整。 |
-| **分享码生态与实时预览** | 支持 `KTCZ1:` 紧凑分享码（Gzip + Base64URL，内置防解压炸弹校验）与 `.ktcz` JSON 文件导入导出；导入前可查看逐项参数 Diff，支持一键**实时预览**、**保留当前**或**安全回滚**。 |
-| **macOS 白色毛玻璃 UI** | 无 Tailwind 零冗余依赖，手写轻量 CSS 与浅色 SVG 暗部曲线/六轴雷达/准星预览；无边框 0px 灰边设计，托盘常驻仅约 `~70 MB` 内存。 |
+| **超出厂显卡与时序增强（v1.1）** | 针对 25M1 固件 RAM 易失特性内置 **Profile 自愈引擎**（模式/时序切换、休眠唤醒后自动核验补刷）；提供 DP 链路健康监控、NVAPI 数字振动（FACEIT 白名单）、QFT 240/300/360/120 Hz 时序管理（含 15 秒自动回滚）、CS2 4:3 GPU 零黑屏拉伸、Windows MHC2 硬件真 sRGB（绕开原厂 sRGB 锁亮度与强开 MPRT）、GPU 1D LUT 暗部/S 曲线、昼夜平滑调光与 RGB 黑电平（`0x6C/0x6E/0x70`）。 |
+| **8 套职业与旗舰内置预设** | 内置 3 套去雾高对比 CS2 槽位预设（Gamma 2.4 + 六轴高饱和，兼容实体 OSD `DAC 80–100`）、1 套日常桌面预设、1 套 VALORANT 预设，以及 **3 套超出厂旗舰预设**（CS2 软硬协同暗角索敌、桌面 MHC2 真 sRGB、深黑影院 SDR 层次）；支持用户修改保护与删除记录，升级绝不覆盖个性化调整。 |
+| **分享码生态与实时预览** | 支持 `KTCZ1:` 紧凑分享码（Gzip + Base64URL，内置防解压炸弹校验）与 `.ktcz` JSON 文件导入导出；导入前可查看逐项参数 Diff，支持一键**实时预览**（含 GPU DVC / LUT / MHC2 同步预览）、**保留当前**或**安全回滚**。 |
+| **macOS 白色毛玻璃 UI** | 无 Tailwind 零冗余依赖，手写轻量 CSS 与浅色 SVG 暗部曲线/六轴雷达/准星预览；无边框 0px 灰边设计，隐藏到托盘后自动释放 WebView2 进程，后台仅约 `~65–85 MB` 单进程常驻。 |
 
 ---
 
@@ -140,7 +141,7 @@ cd ..
 New-Item -ItemType Directory -Force backend\KtcZowiePanel.App\wwwroot | Out-Null
 Copy-Item -Recurse -Force frontend\dist\* backend\KtcZowiePanel.App\wwwroot\
 
-# 2. 运行全部后端单元测试（76 项）
+# 2. 运行全部后端单元测试（87 项）
 dotnet test backend\KtcZowiePanel.sln -c Release
 
 # 3. 发布 Windows 桌面端与诊断 CLI
@@ -166,10 +167,12 @@ bash scripts/build-all.sh
 │   └── screenshots/                # README 与演示用高清界面截图
 ├── backend/
 │   ├── KtcZowiePanel.Core/         # 纯逻辑 DDC/CI 引擎、单线程调度器、VCP 映射与双向轮询
-│   ├── KtcZowiePanel.Core.Tests/   # xUnit 自动化测试套件（76 项核心并发与硬件状态用例）
-│   ├── KtcZowiePanel.App/          # WinForms + WebView2 桌面宿主、托盘、HUD、热键与游戏跟随
+│   ├── KtcZowiePanel.Core.Tests/   # xUnit 自动化测试套件（87 项核心并发、硬件与旗舰配置回归用例）
+│   ├── KtcZowiePanel.App/          # WinForms + WebView2 桌面宿主、托盘、HUD、热键、游戏跟随与显卡时序增强
 │   └── KtcZowiePanel.Cli/          # 命令行诊断与寄存器探测工具
-├── frontend/                       # React 18 + TypeScript + Vite 浅色 macOS 毛玻璃前端
+├── frontend/                       # React 19 + TypeScript + Vite 浅色 macOS 毛玻璃前端
+├── shared/
+│   └── built-in-profiles.json      # 前后端共用的 8 套官方内置预设配方
 ├── scripts/
 │   └── build-all.sh                # 跨平台一键构建打包脚本
 ├── LICENSE                         # PolyForm Noncommercial License 1.0.0 + 商业授权声明

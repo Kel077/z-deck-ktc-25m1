@@ -70,7 +70,7 @@
   },
   {
     "revision": 6, "id": "builtin-lab-srgb", "name": "桌面真 sRGB · D65 色域校正", "gameTag": "Desktop", "slot": null,
-    "description": "适合网页、照片与日间办公。Windows 用天池 EDID 原色和 Bradford 矩阵校正红、绿偏移，面板保持 Native。中性六轴、D65 参考增益和 Gamma 2.2 保留亮度与 OD 调节。",
+    "description": "适合网页、照片与日间办公。Windows 用 25M1 EDID 原色和 Bradford 矩阵校正红、绿偏移，面板保持 Native。中性六轴、D65 参考增益和 Gamma 2.2 保留亮度与 OD 调节。",
     "settings": {
       "colorSpace": 0, "brightness": 18, "contrast": 50, "blackEqualizer": 50, "sharpness": 5,
       "gamma": 3, "colorTemp": 5, "colorTempRed": 50, "colorTempGreen": 49, "colorTempBlue": 47,
